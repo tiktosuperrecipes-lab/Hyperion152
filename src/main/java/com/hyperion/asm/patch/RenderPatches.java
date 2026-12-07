@@ -1,0 +1,288 @@
+package com.hyperion.asm.patch;
+
+import java.util.List;
+import com.hyperion.asm.ObfMappings;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
+
+public final class RenderPatches {
+
+    private RenderPatches() {
+    }
+
+    public static byte[] transform(String rawName, String transformedName, byte[] bytes) {
+        if (ObfMappings.isClass(rawName, transformedName, "bfy", "net.minecraft.client.renderer.RenderGlobal")) {
+            return patchRenderGlobal(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.EntityRenderer")) {
+            return patchEntityRenderer(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, "bir", "net.minecraft.client.renderer.texture.TextureMap")) {
+            return patchTextureMap(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, "bil", "net.minecraft.client.renderer.texture.TextureStitched")) {
+            return patchTextureStitched(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, "ayb", "net.minecraft.client.gui.GuiVideoSettings")) {
+            return patchGuiScreen(bytes, "hookVideoGuiInit", "hookVideoGuiAction");
+        }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.gui.GuiIngameMenu")) {
+            return patchGuiScreen(bytes, "hookIngameMenuInit", "hookIngameMenuAction");
+        }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.entity.RenderManager")) {
+            return patchRenderManager(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.tileentity.TileEntityRenderer")) {
+            return patchTileEntityRenderer(bytes);
+        }
+        return bytes;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static byte[] patchEntityRenderer(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if ("(FJ)V".equals(mn.desc) || ObfMappings.matchMethodName(mn.name, null, "func_78471_a", "renderWorld")) {
+                mn.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookRenderWorldHead", "()V"));
+
+                AbstractInsnNode insn = mn.instructions.getFirst();
+                while (insn != null) {
+                    AbstractInsnNode next = insn.getNext();
+                    if (insn.getOpcode() == Opcodes.SIPUSH && ((IntInsnNode) insn).operand == 256
+                            && next instanceof MethodInsnNode) {
+                        MethodInsnNode m = (MethodInsnNode) next;
+                        if ("org/lwjgl/opengl/GL11".equals(m.owner) && "glClear".equals(m.name)) {
+                            InsnList pre = new InsnList();
+                            pre.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                            pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                    "com/hyperion/asm/patch/RenderHooks", "hookRenderWorldComposite", "(F)V"));
+                            mn.instructions.insertBefore(insn, pre);
+                        }
+                    } else if (insn.getOpcode() == Opcodes.RETURN) {
+                        InsnList tail = new InsnList();
+                        tail.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                        tail.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                "com/hyperion/asm/patch/RenderHooks", "hookRenderWorldTail", "(F)V"));
+                        mn.instructions.insertBefore(insn, tail);
+                    }
+                    insn = next;
+                }
+                modified = true;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static byte[] patchRenderGlobal(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if (ObfMappings.matchMethod(mn, "a", "func_72719_a", "sortAndRender",
+                    "(Lng;ID)I", "(Lnet/minecraft/entity/EntityLiving;ID)I")) {
+                InsnList head = new InsnList();
+                LabelNode vanillaLabel = new LabelNode();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                head.add(new VarInsnNode(Opcodes.DLOAD, 3));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookSortAndRender",
+                        "(Lnet/minecraft/entity/EntityLiving;ID)I"));
+                head.add(new InsnNode(Opcodes.DUP));
+                head.add(new JumpInsnNode(Opcodes.IFLT, vanillaLabel));
+                head.add(new InsnNode(Opcodes.IRETURN));
+                head.add(vanillaLabel);
+                head.add(new InsnNode(Opcodes.POP));
+                mn.instructions.insert(head);
+                modified = true;
+            } else if ("(Lng;Z)Z".equals(mn.desc) || "(Lnet/minecraft/entity/EntityLiving;Z)Z".equals(mn.desc)
+                    || ObfMappings.matchMethod(mn, "a", "func_72716_a", "updateRenderers",
+                            "(Lng;Z)Z", "(Lnet/minecraft/entity/EntityLiving;Z)Z")) {
+                InsnList head = new InsnList();
+                LabelNode vanillaLabel = new LabelNode();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookUpdateRenderers",
+                        "(Lnet/minecraft/client/renderer/RenderGlobal;Lnet/minecraft/entity/EntityLiving;Z)Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, vanillaLabel));
+                head.add(new InsnNode(Opcodes.ICONST_1));
+                head.add(new InsnNode(Opcodes.IRETURN));
+                head.add(vanillaLabel);
+                mn.instructions.insert(head);
+                RenderHooks.asmUpdateRenderersPatched = true;
+                modified = true;
+            } else if (ObfMappings.matchMethod(mn, "a", "func_72733_a", "renderAllRenderers", "(ID)V", "(ID)V")) {
+                InsnList head = new InsnList();
+                LabelNode vanillaLabel = new LabelNode();
+                head.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                head.add(new VarInsnNode(Opcodes.DLOAD, 2));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookRenderAllRenderers", "(ID)Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, vanillaLabel));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(vanillaLabel);
+                mn.instructions.insert(head);
+                modified = true;
+            } else if (ObfMappings.matchMethod(mn, "b", "func_72718_b", "renderClouds", "(F)V", "(F)V")) {
+                InsnList head = new InsnList();
+                LabelNode cont = new LabelNode();
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookShouldHideVanillaClouds", "()Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(cont);
+                mn.instructions.insert(head);
+                modified = true;
+            } else if (ObfMappings.matchMethod(mn, "b", "func_72725_b", "markBlocksForUpdate", "(IIIIII)V", "(IIIIII)V")) {
+                InsnList head = new InsnList();
+                head.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 3));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 4));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 5));
+                head.add(new VarInsnNode(Opcodes.ILOAD, 6));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/render/gl/TerrainRenderer", "markBlocksDirty", "(IIIIII)V"));
+                mn.instructions.insert(head);
+                modified = true;
+            } else if (ObfMappings.matchMethod(mn, "a", "func_72712_a", "loadRenderers", "()V", "()V")) {
+                mn.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookResetRenderers", "()V"));
+                modified = true;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static byte[] patchRenderManager(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if ("(Lmp;F)V".equals(mn.desc) || "(Lnet/minecraft/entity/Entity;F)V".equals(mn.desc)
+                    || ObfMappings.matchMethodName(mn.name, null, "func_78720_a", "renderEntity")) {
+                InsnList head = new InsnList();
+                LabelNode cont = new LabelNode();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookShouldSkipEntity", "(Lnet/minecraft/entity/Entity;)Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(cont);
+                mn.instructions.insert(head);
+                modified = true;
+                break;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static byte[] patchTileEntityRenderer(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if ("(Lnet/minecraft/tileentity/TileEntity;F)V".equals(mn.desc)
+                    || ObfMappings.matchMethodName(mn.name, null, "func_76950_a", "renderTileEntity")) {
+                InsnList head = new InsnList();
+                LabelNode cont = new LabelNode();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookShouldSkipTileEntity", "(Lnet/minecraft/tileentity/TileEntity;)Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(cont);
+                mn.instructions.insert(head);
+                modified = true;
+                break;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    private static byte[] patchTextureMap(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        MethodNode updateAnims = AsmUtils.findMethod(cn, "c", "func_94248_c", "updateAnimations", "()V", "()V");
+        if (updateAnims == null) return bytes;
+        InsnList head = new InsnList();
+        head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hyperion/asm/patch/RenderHooks", "hookBeginAtlasUpdate", "(Ljava/lang/Object;)V"));
+        updateAnims.instructions.insert(head);
+        AbstractInsnNode insn = updateAnims.instructions.getFirst();
+        while (insn != null) {
+            AbstractInsnNode next = insn.getNext();
+            if (insn.getOpcode() == Opcodes.RETURN) {
+                updateAnims.instructions.insertBefore(insn,
+                        new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hyperion/asm/patch/RenderHooks", "hookEndAtlasUpdate", "()V"));
+            }
+            insn = next;
+        }
+        return AsmUtils.writeClass(cn, false);
+    }
+
+    private static byte[] patchTextureStitched(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        MethodNode updateAnim = AsmUtils.findMethod(cn, "l", "func_94219_l", "updateAnimation", "()V", "()V");
+        if (updateAnim == null) return bytes;
+        AsmUtils.injectVoidHeadCancel(updateAnim, "com/hyperion/asm/patch/RenderHooks", "hookShouldSkipSprite", "(Ljava/lang/Object;)Z");
+        return AsmUtils.writeClass(cn, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static byte[] patchGuiScreen(byte[] bytes, String initHook, String actionHook) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if (ObfMappings.matchMethod(mn, "A_", "func_73866_w_", "initGui", "()V", "()V")) {
+                AbstractInsnNode insn = mn.instructions.getFirst();
+                while (insn != null) {
+                    AbstractInsnNode next = insn.getNext();
+                    if (insn.getOpcode() == Opcodes.RETURN) {
+                        InsnList addBtn = new InsnList();
+                        addBtn.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                        addBtn.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hyperion/asm/patch/RenderHooks", initHook, "(Lnet/minecraft/client/gui/GuiScreen;)V"));
+                        mn.instructions.insertBefore(insn, addBtn);
+                        modified = true;
+                    }
+                    insn = next;
+                }
+            } else if (ObfMappings.matchMethod(mn, "a", "func_73875_a", "actionPerformed", "(Lawg;)V", "(Lnet/minecraft/client/gui/GuiButton;)V")) {
+                InsnList head = new InsnList();
+                LabelNode cont = new LabelNode();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hyperion/asm/patch/RenderHooks", actionHook, "(Lnet/minecraft/client/gui/GuiScreen;Lnet/minecraft/client/gui/GuiButton;)Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(cont);
+                mn.instructions.insert(head);
+                modified = true;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+}

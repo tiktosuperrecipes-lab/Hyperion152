@@ -1,0 +1,41 @@
+buildscript {
+    repositories {
+        mavenCentral()
+        maven { url "https://maven.fabricmc.net" }
+        maven { url "https://repo.sleeping.town" }
+    }
+    dependencies {
+        classpath "agency.highlysuspect:voldeloom:2.4"
+    }
+}
+
+apply plugin: "agency.highlysuspect.voldeloom"
+
+group = "com.hyperion"
+version = "0.1.0-mc1.5.2"
+archivesBaseName = "hyperion152"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(11)
+    }
+}
+
+compileJava {
+    options.release.set(6)
+    options.encoding = "UTF-8"
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:1.5.2"
+    forge "net.minecraftforge:forge:1.5.2-7.8.1.738:universal@zip"
+    mappings "net.minecraftforge:forge:1.5.2-7.8.1.738:src@zip"
+}
+
+jar {
+    manifest {
+        attributes(
+            "FMLCorePlugin": "com.hyperion.core.HyperionCorePlugin"
+        )
+    }
+}
