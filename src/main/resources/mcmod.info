@@ -3,7 +3,7 @@
     "modid": "hyperion152",
     "name": "Hyperion 1.5.2",
     "description": "Renderizador OpenGL 3.3+, otimizacoes de CPU/IA, Chunk I/O assincrono e LODs de longa distancia para Minecraft 1.5.2.",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "mcversion": "1.5.2",
     "authors": ["Hyperion"],
     "credits": "",
