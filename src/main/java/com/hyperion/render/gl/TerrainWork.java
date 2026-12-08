@@ -30,6 +30,8 @@ final class TerrainWork {
     private static final Set<Long> LOADED_CHUNKS = new HashSet<Long>();
     private static final Set<Long> BUILT_SUBCHUNKS = new HashSet<Long>();
     private static final Set<Long> INCOMPLETE_SUBCHUNKS = new HashSet<Long>();
+    /** Muda sempre que BUILT_SUBCHUNKS muda (RealChunkMask so refaz a mascara nesse caso). */
+    static int builtVersion = 0;
     private static final Set<Long> DIRTY_SET = new HashSet<Long>();
     private static final LinkedList<Long> NEAR_QUEUE = new LinkedList<Long>();
     private static final LinkedList<Long> MID_QUEUE = new LinkedList<Long>();
@@ -53,7 +55,7 @@ final class TerrainWork {
 
     static void reset() {
         for (RegionBuffer reg : REGIONS.values()) reg.destroy();
-        REGIONS.clear(); LOADED_CHUNKS.clear(); BUILT_SUBCHUNKS.clear(); INCOMPLETE_SUBCHUNKS.clear();
+        REGIONS.clear(); LOADED_CHUNKS.clear(); BUILT_SUBCHUNKS.clear(); INCOMPLETE_SUBCHUNKS.clear(); builtVersion++;
         DIRTY_SET.clear(); NEAR_QUEUE.clear(); MID_QUEUE.clear(); FAR_QUEUE.clear(); DEEP_QUEUE.clear();
         PENDING_UPLOADS.clear(); PENDING_UPLOAD_SET.clear();
         lastScanCamCx = Integer.MIN_VALUE; lastScanCamCz = Integer.MIN_VALUE;
@@ -77,6 +79,10 @@ final class TerrainWork {
 
     static boolean wasBusy() {
         return busyThisFrame;
+    }
+
+    static Set<Long> builtSubchunks() {
+        return BUILT_SUBCHUNKS;
     }
 
     static Collection<RegionBuffer> regions() {
@@ -199,7 +205,7 @@ final class TerrainWork {
             if (!world.blockExists(cx << 4, 64, cz << 4)) continue;
             MeshBuilder.SubchunkSnapshot snap = MeshBuilder.captureSnapshot(world, cx, sy, cz);
             if (snap != null) {
-                BUILT_SUBCHUNKS.add(key);
+                if (BUILT_SUBCHUNKS.add(key)) builtVersion++;
                 if (snap.incompleteNeighbors) INCOMPLETE_SUBCHUNKS.add(key);
                 else INCOMPLETE_SUBCHUNKS.remove(key);
                 ChunkMesherPool.submit(snap, smoothLighting);
@@ -261,7 +267,8 @@ final class TerrainWork {
             for (int lz = 0; lz < 2; lz++) {
                 for (int lx = 0; lx < 2; lx++) {
                     Long k = Long.valueOf(ChunkMesherPool.packKey(bx + lx, by + ly, bz + lz));
-                    BUILT_SUBCHUNKS.remove(k); INCOMPLETE_SUBCHUNKS.remove(k);
+                    if (BUILT_SUBCHUNKS.remove(k)) builtVersion++;
+                    INCOMPLETE_SUBCHUNKS.remove(k);
                     LOADED_CHUNKS.remove(Long.valueOf(pack2(bx + lx, bz + lz)));
                 }
             }
@@ -269,8 +276,8 @@ final class TerrainWork {
     }
 
     private static long pack2(int x, int z) { return (((long) x) << 32) | (z & 0xFFFFFFFFL); }
-    private static int unpackCx(long key) { return (int) (((key >> 38) & 0x3FFFFFFL) << 6) >> 6; }
-    private static int unpackCz(long key) { return (int) (((key >> 12) & 0x3FFFFFFL) << 6) >> 6; }
+    static int unpackCx(long key) { return (int) (((key >> 38) & 0x3FFFFFFL) << 6) >> 6; }
+    static int unpackCz(long key) { return (int) (((key >> 12) & 0x3FFFFFFL) << 6) >> 6; }
     private static int unpackSy(long key) { return (int) (key & 0xFFFL); }
 }
 

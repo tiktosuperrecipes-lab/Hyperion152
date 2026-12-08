@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.render.gl.TerrainRenderer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import org.lwjgl.BufferUtils;
@@ -46,6 +47,7 @@ final class LodSectors {
     private static int lastEvictSx = Integer.MIN_VALUE, lastEvictSz = Integer.MIN_VALUE;
     private static boolean schedUpToDate = false;
     private static int schedCooldown = 0;
+    private static int realEdge = 128, lastSchedRealEdge = -1;
 
     private static IntBuffer uploadBuf = BufferUtils.createIntBuffer(32768);
 
@@ -63,7 +65,7 @@ final class LodSectors {
 
     static void reset() {
         for (SectorGpu s : SECTORS.values()) s.destroy();
-        SECTORS.clear(); EXTRACTED_CHUNKS.clear(); DIRTY_SECTORS.clear();
+        SECTORS.clear(); coverVersion++; EXTRACTED_CHUNKS.clear(); DIRTY_SECTORS.clear();
         QUEUED_SECTORS.clear(); EMPTY_SECTORS.clear(); BUILT_QUEUE.clear();
         lastExtCamCx = Integer.MIN_VALUE; lastExtCamCz = Integer.MIN_VALUE;
         lastSchedSx = Integer.MIN_VALUE; lastSchedSz = Integer.MIN_VALUE; lastSchedMaxSec = -1;
@@ -72,6 +74,14 @@ final class LodSectors {
     }
 
     static boolean isEmpty() { return SECTORS.isEmpty(); }
+
+    /** Muda quando um setor ganha ou perde malha (RealChunkMask refaz o campo da borda). */
+    static int coverVersion = 0;
+
+    static boolean hasMesh(int sx, int sz) {
+        SectorGpu sec = SECTORS.get(Long.valueOf(pack2(sx, sz)));
+        return sec != null && sec.vertexCount > 0;
+    }
     static Map<Long, SectorGpu> sectors() { return SECTORS; }
 
     static String debug() {
@@ -116,13 +126,27 @@ final class LodSectors {
             Long sKey = Long.valueOf(pack2(cx >> 2, cz >> 2));
             EMPTY_SECTORS.remove(sKey);
             DIRTY_SECTORS.add(sKey);
+            // A malha usa 1 celula do setor vizinho: chunk de borda tambem suja o vizinho.
+            if ((cx & 3) == 0) markDirtyIfBuilt((cx >> 2) - 1, cz >> 2);
+            if ((cx & 3) == 3) markDirtyIfBuilt((cx >> 2) + 1, cz >> 2);
+            if ((cz & 3) == 0) markDirtyIfBuilt(cx >> 2, (cz >> 2) - 1);
+            if ((cz & 3) == 3) markDirtyIfBuilt(cx >> 2, (cz >> 2) + 1);
             schedUpToDate = false;
             count[0]++;
         }
     }
 
+    private static void markDirtyIfBuilt(int sx, int sz) {
+        Long k = Long.valueOf(pack2(sx, sz));
+        if (SECTORS.containsKey(k)) DIRTY_SECTORS.add(k);
+    }
+
     private static void scheduleSectors(int camCx, int camCz) {
         if (IN_FLIGHT.get() >= MAX_IN_FLIGHT_TASKS) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc != null && mc.gameSettings != null) {
+            realEdge = Math.max(2, 16 >> mc.gameSettings.renderDistance) * 16;
+        }
         int camSx = camCx >> 2, camSz = camCz >> 2;
         int maxSec = Math.max(4, HyperionConfig.lodDistanceChunks >> 2);
 
@@ -135,33 +159,33 @@ final class LodSectors {
                 if (r > maxSec) continue;
                 if (QUEUED_SECTORS.add(sKey)) {
                     DIRTY_SECTORS.remove(sKey);
-                    submitSectorTask(sx, sz, stepForRadius(r), sKey);
+                    submitSectorTask(sx, sz, stepFor(sx, sz, camCx, camCz), sKey);
                 }
             }
         }
 
-        if (camSx != lastSchedSx || camSz != lastSchedSz || maxSec != lastSchedMaxSec) {
-            lastSchedSx = camSx; lastSchedSz = camSz; lastSchedMaxSec = maxSec;
+        if (camSx != lastSchedSx || camSz != lastSchedSz || maxSec != lastSchedMaxSec || realEdge != lastSchedRealEdge) {
+            lastSchedSx = camSx; lastSchedSz = camSz; lastSchedMaxSec = maxSec; lastSchedRealEdge = realEdge;
             schedUpToDate = false;
         }
         if (schedUpToDate && (++schedCooldown & 63) != 0) return;
 
         for (int r = 0; r <= maxSec && IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS; r++) {
-            int step = stepForRadius(r);
-            if (r == 0) { tryScheduleSector(camSx, camSz, step); continue; }
+            if (r == 0) { tryScheduleSector(camSx, camSz, camCx, camCz); continue; }
             for (int dx = -r; dx <= r && IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS; dx++) {
-                tryScheduleSector(camSx + dx, camSz - r, step);
-                if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS) tryScheduleSector(camSx + dx, camSz + r, step);
+                tryScheduleSector(camSx + dx, camSz - r, camCx, camCz);
+                if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS) tryScheduleSector(camSx + dx, camSz + r, camCx, camCz);
             }
             for (int dz = -r + 1; dz <= r - 1 && IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS; dz++) {
-                tryScheduleSector(camSx - r, camSz + dz, step);
-                if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS) tryScheduleSector(camSx + r, camSz + dz, step);
+                tryScheduleSector(camSx - r, camSz + dz, camCx, camCz);
+                if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS) tryScheduleSector(camSx + r, camSz + dz, camCx, camCz);
             }
         }
         if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS && DIRTY_SECTORS.isEmpty()) schedUpToDate = true;
     }
 
-    private static void tryScheduleSector(int sx, int sz, int step) {
+    private static void tryScheduleSector(int sx, int sz, int camCx, int camCz) {
+        int step = stepFor(sx, sz, camCx, camCz);
         Long sKey = Long.valueOf(pack2(sx, sz));
         if (EMPTY_SECTORS.contains(sKey)) return;
         SectorGpu existing = SECTORS.get(sKey);
@@ -171,8 +195,24 @@ final class LodSectors {
         submitSectorTask(sx, sz, step, sKey);
     }
 
-    private static int stepForRadius(int r) {
-        return r <= 4 ? 2 : (r <= 10 ? 4 : (r <= 20 ? 8 : 16));
+    /**
+     * Passo pela distancia alem da borda dos chunks reais: detalhe total logo depois da borda.
+     * Setores inteiramente escondidos sob os chunks reais ficam no passo mais barato.
+     */
+    private static int stepFor(int sx, int sz, int camCx, int camCz) {
+        float cx = (camCx << 4) + 8.0F, cz = (camCz << 4) + 8.0F;
+        float x0 = (sx << 6) - cx, x1 = x0 + 64.0F, z0 = (sz << 6) - cz, z1 = z0 + 64.0F;
+        float nx = x0 > 0.0F ? x0 : (x1 < 0.0F ? -x1 : 0.0F);
+        float nz = z0 > 0.0F ? z0 : (z1 < 0.0F ? -z1 : 0.0F);
+        float fx = Math.max(Math.abs(x0), Math.abs(x1)), fz = Math.max(Math.abs(z0), Math.abs(z1));
+        float hidden = Math.max(16.0F, realEdge - 24.0F) - 16.0F;
+        if (fx * fx + fz * fz < hidden * hidden) return 4; // coberto pelo terreno real; aparece so onde o carregamento real ainda nao chegou
+        float beyond = (float) Math.sqrt(nx * nx + nz * nz) - realEdge;
+        if (beyond < 48.0F) return 1;
+        if (beyond < 192.0F) return 2;
+        if (beyond < 512.0F) return 4;
+        if (beyond < 1024.0F) return 8;
+        return 16;
     }
 
     private static void submitSectorTask(final int sx, final int sz, final int fStep, final Long sKey) {
@@ -181,18 +221,22 @@ final class LodSectors {
             @Override
             public void run() {
                 try {
-                    LodColumnData[] grid = new LodColumnData[16];
+                    // Setor 4x4 no centro + anel de chunks vizinhos (laterais na borda do setor).
+                    LodColumnData[] grid = new LodColumnData[36];
                     boolean any = false;
                     int baseCx = sx << 2, baseCz = sz << 2;
-                    for (int lz = 0; lz < 4; lz++) {
-                        for (int lx = 0; lx < 4; lx++) {
+                    for (int lz = -1; lz <= 4; lz++) {
+                        for (int lx = -1; lx <= 4; lx++) {
+                            boolean inner = lx >= 0 && lx < 4 && lz >= 0 && lz < 4;
+                            if (!inner && (lx < 0 || lx > 3) && (lz < 0 || lz > 3)) continue;
                             LodColumnData c = LodStorage.get(baseCx + lx, baseCz + lz);
-                            grid[(lz << 2) | lx] = c;
-                            if (c != null) any = true;
+                            grid[(lz + 1) * 6 + (lx + 1)] = c;
+                            if (inner && c != null) any = true;
                         }
                     }
-                    int[] verts = any ? LodMesher.buildSector(sx, sz, grid, fStep) : null;
-                    BUILT_QUEUE.offer(new SectorMeshResult(sx, sz, fStep, verts, sKey));
+                    LodMesher.Mesh mesh = any ? LodMesher.buildSector(sx, sz, grid, fStep) : null;
+                    BUILT_QUEUE.offer(new SectorMeshResult(sx, sz, fStep,
+                            mesh != null ? mesh.verts : null, mesh != null ? mesh.waterStart : 0, sKey));
                 } finally {
                     IN_FLIGHT.decrementAndGet();
                 }
@@ -212,7 +256,9 @@ final class LodSectors {
             EMPTY_SECTORS.remove(res.sKey);
             SectorGpu sec = SECTORS.get(res.sKey);
             if (sec == null) { sec = new SectorGpu(res.sx, res.sz); SECTORS.put(res.sKey, sec); }
-            sec.upload(res.step, res.verts);
+            boolean had = sec.vertexCount > 0;
+            sec.upload(res.step, res.verts, res.waterStart);
+            if (had != sec.vertexCount > 0) coverVersion++;
             uploads++;
         }
     }
@@ -228,6 +274,7 @@ final class LodSectors {
             if (Math.abs(sec.sectorX - camSx) > maxSecDist || Math.abs(sec.sectorZ - camSz) > maxSecDist) {
                 sec.destroy();
                 it.remove();
+                coverVersion++;
             }
         }
     }
@@ -250,22 +297,24 @@ final class LodSectors {
     private static long pack2(int x, int z) { return (((long) x) << 32) | (z & 0xFFFFFFFFL); }
 
     static final class SectorMeshResult {
-        final int sx, sz, step; final int[] verts; final Long sKey;
-        SectorMeshResult(int sx, int sz, int step, int[] verts, Long sKey) {
-            this.sx = sx; this.sz = sz; this.step = step; this.verts = verts; this.sKey = sKey;
+        final int sx, sz, step, waterStart; final int[] verts; final Long sKey;
+        SectorMeshResult(int sx, int sz, int step, int[] verts, int waterStart, Long sKey) {
+            this.sx = sx; this.sz = sz; this.step = step; this.verts = verts; this.waterStart = waterStart; this.sKey = sKey;
         }
     }
 
     static final class SectorGpu {
         final int sectorX, sectorZ;
-        int step = 0, vaoId = 0, vboId = 0, vertexCount = 0;
+        /** Vertices opacos em [0, waterStart); superficies de agua em [waterStart, vertexCount). */
+        int step = 0, vaoId = 0, vboId = 0, vertexCount = 0, waterStart = 0;
         float minY = 0.0F, maxY = 256.0F;
 
         SectorGpu(int sx, int sz) { this.sectorX = sx; this.sectorZ = sz; }
 
-        void upload(int newStep, int[] verts) {
+        void upload(int newStep, int[] verts, int newWaterStart) {
             this.step = newStep;
-            if (verts == null || verts.length == 0) { this.vertexCount = 0; return; }
+            if (verts == null || verts.length == 0) { this.vertexCount = 0; this.waterStart = 0; return; }
+            this.waterStart = newWaterStart;
             float lo = 256.0F, hi = 0.0F;
             for (int i = 1; i < verts.length; i += LodMesher.INTS_PER_VERTEX) {
                 float y = Float.intBitsToFloat(verts[i]);
@@ -300,6 +349,7 @@ final class LodSectors {
             if (vboId != 0) { GL15.glDeleteBuffers(vboId); vboId = 0; }
             if (vaoId != 0) { GL30.glDeleteVertexArrays(vaoId); vaoId = 0; }
             vertexCount = 0;
+            waterStart = 0;
         }
     }
 }

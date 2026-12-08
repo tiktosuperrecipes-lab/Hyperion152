@@ -23,7 +23,9 @@ public final class ObfMappings {
             "net.minecraft.client.gui.GuiIngameMenu",
             "net.minecraft.client.renderer.entity.RenderManager",
             "net.minecraft.client.renderer.tileentity.TileEntityRenderer",
-            "net.minecraft.client.renderer.EntityRenderer"
+            "bfq", "net.minecraft.client.renderer.EntityRenderer",
+            "so", "net.minecraft.entity.player.InventoryPlayer",
+            "net.minecraft.client.renderer.ItemRenderer"
     ));
 
     private ObfMappings() {

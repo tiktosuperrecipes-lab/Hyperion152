@@ -10,6 +10,8 @@ import com.hyperion.core.HyperionConfig;
 import com.hyperion.gui.GuiHyperionVideo;
 import com.hyperion.render.gl.AnimatedTexTracker;
 import com.hyperion.render.gl.GlCapabilities;
+import com.hyperion.render.gl.PhotonAtmosphere;
+import com.hyperion.render.gl.EntityShading;
 import com.hyperion.render.gl.PostProcessRenderer;
 import com.hyperion.render.gl.TerrainRenderer;
 import com.hyperion.render.gl.VisibilityCuller;
@@ -67,11 +69,15 @@ public final class RenderHooks {
         PostProcessRenderer.beginWorldRender();
     }
 
+    /** Antes do glClear de profundidade da mao: guarda o mundo e desenha a mao no pipeline. */
     public static void hookRenderWorldComposite(float partialTicks) {
-        PostProcessRenderer.endWorldRender(partialTicks);
+        EntityShading.end();
+        PostProcessRenderer.beforeHand();
+        EntityShading.begin(true);
     }
 
     public static void hookRenderWorldTail(float partialTicks) {
+        EntityShading.end();
         PostProcessRenderer.endWorldRender(partialTicks);
     }
 
@@ -79,13 +85,36 @@ public final class RenderHooks {
         return HyperionConfig.enableGlRenderer && HyperionConfig.enableShaders && PostProcessRenderer.isReady();
     }
 
+    public static boolean hookShouldSkipVanillaSky() {
+        return PhotonAtmosphere.isActive();
+    }
+
+    public static void hookRainBegin() {
+        EntityShading.end();
+        PhotonAtmosphere.setRainDepthWrite(true);
+    }
+
+    public static boolean hookSkipWaterOverlay() {
+        return HyperionConfig.enableShaders && PostProcessRenderer.isReady();
+    }
+
+    public static void hookRainEnd() {
+        PhotonAtmosphere.setRainDepthWrite(false);
+    }
+
     public static int hookSortAndRender(EntityLiving viewer, int pass, double partialTicks) {
         GlCapabilities.init();
+        if (pass == 0) {
+            PhotonAtmosphere.clearSceneColor();
+        }
         if (pass == 0 && HyperionConfig.enableLodRenderer) {
             LodRenderer.render(viewer, partialTicks);
         }
+        if (pass != 0) EntityShading.end();
         if (HyperionConfig.enableGlRenderer) {
             int res = TerrainRenderer.renderPass(viewer, pass, partialTicks);
+            // Entidades, tile entities e particulas (ate o passe translucido) com a iluminacao do Photon.
+            if (pass == 0 && res >= 0) EntityShading.begin(false);
             if (res >= 0) return res;
         }
         return -1;

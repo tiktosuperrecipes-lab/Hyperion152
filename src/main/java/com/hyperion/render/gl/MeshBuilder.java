@@ -176,7 +176,9 @@ public final class MeshBuilder {
                         boolean isTrans = block.getRenderBlockPass() > 0;
                         float wx = regOffX + lx, wy = regOffY + ly, wz = regOffZ + lz;
 
-                        if ((rtype == 0 || rtype == 31) && isSupportedCubeType(block, id)) {
+                        if (id == Block.portal.blockID) {
+                            MeshGeometry.buildPortal(snap, block, id, px, py, pz, wx, wy, wz, trans);
+                        } else if ((rtype == 0 || rtype == 31) && isSupportedCubeType(block, id)) {
                             IntList out = isTrans ? trans : (isOpaquePassBlock(block, id) ? opaque : cutout);
                             MeshGeometry.buildCubeOrSlab(snap, block, id, meta, px, py, pz, wx, wy, wz, smoothLighting, out);
                         } else if (rtype == 1) {

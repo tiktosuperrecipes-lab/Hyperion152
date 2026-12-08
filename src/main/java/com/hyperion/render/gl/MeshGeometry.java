@@ -23,6 +23,33 @@ final class MeshGeometry {
     private MeshGeometry() {
     }
 
+    /** Mascara de material do Photon (block.properties - 10000) por id de bloco do 1.5.2; 0 = generico. */
+    static int materialCode(int id) {
+        switch (id) {
+            case 6: case 31: case 32: case 37: case 38: case 39: case 40:
+            case 59: case 104: case 105: case 115: case 141: case 142: return 2;
+            case 18: return 5;
+            case 12: case 24: return 7;
+            case 79: return 8;
+            case 49: case 112: return 11;
+            case 41: case 42: return 12;
+            case 22: case 57: case 133: case 155: return 13;
+            case 83: case 99: case 100: case 106: return 14;
+            case 30: case 35: return 15;
+            case 101: return 18;
+            case 17: case 47: case 58: return 29;
+            case 89: case 124: return 35;
+            case 10: case 11: return 39;
+            case 51: return 40;
+            case 91: return 42;
+            case 52: return 47;
+            case 152: return 58;
+            case 90: return 62;
+            case 119: return 63;
+            default: return 0;
+        }
+    }
+
     static void buildCubeOrSlab(MeshBuilder.SubchunkSnapshot snap, Block block, int id, int meta,
             int px, int py, int pz, float wx, float wy, float wz, boolean smooth, MeshBuilder.IntList out) {
         float minY = 0.0F, maxY = 1.0F;
@@ -98,7 +125,7 @@ final class MeshGeometry {
                 for (int c = 0; c < 4; c++) { cornerAo[c] = 1.0F; cornerBc[c] = bc; cornerSc[c] = sc; }
             }
             emitBoxFaceSmooth(out, face, wx, wy + minY, wz, wx + 1.0F, wy + maxY, wz + 1.0F,
-                    icon, rgb, baseShade, cornerAo, cornerBc, cornerSc);
+                    icon, rgb, baseShade, cornerAo, cornerBc, cornerSc, materialCode(id));
         }
     }
 
@@ -113,11 +140,35 @@ final class MeshGeometry {
         int sc = ChunkVertexFormat.lightToCoord(snap.getSkyLight(px, py, pz));
         float u0 = icon.getMinU(), u1 = icon.getMaxU(), v0 = icon.getMinV(), v1 = icon.getMaxV();
         float x0 = wx + 0.15F, x1 = wx + 0.85F, z0 = wz + 0.15F, z1 = wz + 0.85F, y1 = wy + 1.0F;
+        int mat = materialCode(block.blockID);
 
-        emitQuadFlat(out, x0, wy, z0, u0, v1, x0, y1, z0, u0, v0, x1, y1, z1, u1, v0, x1, wy, z1, u1, v1, r, g, b, 255, bc, sc, 0);
-        emitQuadFlat(out, x1, wy, z1, u0, v1, x1, y1, z1, u0, v0, x0, y1, z0, u1, v0, x0, wy, z0, u1, v1, r, g, b, 255, bc, sc, 0);
-        emitQuadFlat(out, x0, wy, z1, u0, v1, x0, y1, z1, u0, v0, x1, y1, z0, u1, v0, x1, wy, z0, u1, v1, r, g, b, 255, bc, sc, 0);
-        emitQuadFlat(out, x1, wy, z0, u0, v1, x1, y1, z0, u0, v0, x0, y1, z1, u1, v0, x0, wy, z1, u1, v1, r, g, b, 255, bc, sc, 0);
+        emitQuadFlat(out, x0, wy, z0, u0, v1, x0, y1, z0, u0, v0, x1, y1, z1, u1, v0, x1, wy, z1, u1, v1, r, g, b, 255, bc, sc, mat);
+        emitQuadFlat(out, x1, wy, z1, u0, v1, x1, y1, z1, u0, v0, x0, y1, z0, u1, v0, x0, wy, z0, u1, v1, r, g, b, 255, bc, sc, mat);
+        emitQuadFlat(out, x0, wy, z1, u0, v1, x0, y1, z1, u0, v0, x1, y1, z0, u1, v0, x1, wy, z0, u1, v1, r, g, b, 255, bc, sc, mat);
+        emitQuadFlat(out, x1, wy, z0, u0, v1, x1, y1, z0, u0, v0, x0, y1, z1, u1, v0, x0, wy, z1, u1, v1, r, g, b, 255, bc, sc, mat);
+    }
+
+    /** Portal do Nether: placa de 0.25 como o vanilla (fina em x sem vizinho portal em x), no passe translucido. */
+    static void buildPortal(MeshBuilder.SubchunkSnapshot snap, Block block, int id,
+            int px, int py, int pz, float wx, float wy, float wz, MeshBuilder.IntList out) {
+        Icon icon = getSafeIcon(block, 0, 0);
+        if (icon == null) return;
+        AnimatedTexTracker.markVisible(icon);
+        boolean thinX = snap.getId(px - 1, py, pz) != id && snap.getId(px + 1, py, pz) != id;
+        float x0 = wx, x1 = wx + 1.0F, z0 = wz, z1 = wz + 1.0F;
+        if (thinX) { x0 = wx + 0.375F; x1 = wx + 0.625F; } else { z0 = wz + 0.375F; z1 = wz + 0.625F; }
+        int bc = ChunkVertexFormat.lightToCoord(snap.getBlockLight(px, py, pz));
+        int sc = ChunkVertexFormat.lightToCoord(snap.getSkyLight(px, py, pz));
+        float[] ao = { 1.0F, 1.0F, 1.0F, 1.0F };
+        int[] cbc = { bc, bc, bc, bc }, csc = { sc, sc, sc, sc };
+        for (int face = 0; face < 6; face++) {
+            boolean big = thinX ? face >= 4 : (face == 2 || face == 3);
+            if (!big) {
+                int nx = px + DX[face], ny = py + DY[face], nz = pz + DZ[face];
+                if (snap.getId(nx, ny, nz) == id || snap.isOpaque(nx, ny, nz)) continue;
+            }
+            emitBoxFaceSmooth(out, face, x0, wy, z0, x1, wy + 1.0F, z1, icon, 0xFFFFFF, FACE_SHADE[face], ao, cbc, csc, 62);
+        }
     }
 
     static void buildLiquid(MeshBuilder.SubchunkSnapshot snap, Block block, int id,
@@ -129,7 +180,7 @@ final class MeshGeometry {
         float h10 = sameAbove ? 1.0F : getLiquidCornerHeight(snap, id, px + 1, py, pz);
 
         boolean isWater = id == Block.waterStill.blockID || id == Block.waterMoving.blockID;
-        int matFlag = isWater ? 255 : 0;
+        int matFlag = isWater ? 255 : materialCode(id);
         int tint = isWater ? snap.waterColors[pz * 18 + px] : 0xFFFFFF;
         int br = (tint >> 16) & 0xFF, bg = (tint >> 8) & 0xFF, bb = tint & 0xFF;
 
@@ -215,7 +266,7 @@ final class MeshGeometry {
 
     private static void emitBoxFaceSmooth(MeshBuilder.IntList out, int face,
             float x0, float y0, float z0, float x1, float y1, float z1,
-            Icon icon, int rgb, float baseShade, float[] ao, int[] bc, int[] sc) {
+            Icon icon, int rgb, float baseShade, float[] ao, int[] bc, int[] sc, int mat) {
         float u0 = icon.getMinU(), u1 = icon.getMaxU(), v0 = icon.getMinV(), v1 = icon.getMaxV();
         float vx0 = 0, vy0 = 0, vz0 = 0, vu0 = 0, vv0 = 0, vx1 = 0, vy1 = 0, vz1 = 0, vu1 = 0, vv1 = 0;
         float vx2 = 0, vy2 = 0, vz2 = 0, vu2 = 0, vv2 = 0, vx3 = 0, vy3 = 0, vz3 = 0, vu3 = 0, vv3 = 0;
@@ -239,19 +290,19 @@ final class MeshGeometry {
         int base = out.alloc(6 * ChunkVertexFormat.INTS_PER_VERTEX);
         int[] arr = out.data;
         if (b02 >= b13) {
-            ChunkVertexFormat.writeVertex(arr, base,      vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0]);
-            ChunkVertexFormat.writeVertex(arr, base + 6,  vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1]);
-            ChunkVertexFormat.writeVertex(arr, base + 12, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2]);
-            ChunkVertexFormat.writeVertex(arr, base + 18, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0]);
-            ChunkVertexFormat.writeVertex(arr, base + 24, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2]);
-            ChunkVertexFormat.writeVertex(arr, base + 30, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3]);
+            ChunkVertexFormat.writeVertex(arr, base,      vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 6,  vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 12, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 18, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 24, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 30, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3], mat);
         } else {
-            ChunkVertexFormat.writeVertex(arr, base,      vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1]);
-            ChunkVertexFormat.writeVertex(arr, base + 6,  vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2]);
-            ChunkVertexFormat.writeVertex(arr, base + 12, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3]);
-            ChunkVertexFormat.writeVertex(arr, base + 18, vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1]);
-            ChunkVertexFormat.writeVertex(arr, base + 24, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3]);
-            ChunkVertexFormat.writeVertex(arr, base + 30, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0]);
+            ChunkVertexFormat.writeVertex(arr, base,      vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 6,  vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 12, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 18, vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 24, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 30, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0], mat);
         }
     }
 }

@@ -8,7 +8,11 @@ uniform vec3 u_RegionOffset;
 
 out vec2 v_TexCoord;
 
+#include "ph_shadow_distort.glsl"
+
 void main() {
-    gl_Position = u_ShadowMatrix * vec4(a_Pos + u_RegionOffset, 1.0);
+    vec4 p = u_ShadowMatrix * vec4(a_Pos + u_RegionOffset, 1.0);
+    p.xy = ph_distort_shadow(p.xy);
+    gl_Position = p;
     v_TexCoord = a_TexCoord;
 }

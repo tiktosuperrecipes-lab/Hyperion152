@@ -52,6 +52,9 @@ IA/
 IA2/
 tree.txt
 
+# Shaders do Photon (terceiros) usados so como referencia de consulta; fora do build.
+referencia/
+
 # ===== Sistema Operacional =====
 .DS_Store
 .DS_Store?

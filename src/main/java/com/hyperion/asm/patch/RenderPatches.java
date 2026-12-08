@@ -38,6 +38,9 @@ public final class RenderPatches {
         if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.gui.GuiIngameMenu")) {
             return patchGuiScreen(bytes, "hookIngameMenuInit", "hookIngameMenuAction");
         }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.ItemRenderer")) {
+            return patchItemRenderer(bytes);
+        }
         if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.entity.RenderManager")) {
             return patchRenderManager(bytes);
         }
@@ -80,6 +83,20 @@ public final class RenderPatches {
                     }
                     insn = next;
                 }
+                modified = true;
+            } else if (ObfMappings.matchMethod(mn, "d", "func_78474_d", "renderRainSnow", "(F)V", "(F)V")) {
+                // Chuva/neve sem escrita de profundidade quando o ceu do Photon esta ativo.
+                AbstractInsnNode insn = mn.instructions.getFirst();
+                while (insn != null) {
+                    AbstractInsnNode next = insn.getNext();
+                    if (insn.getOpcode() == Opcodes.RETURN) {
+                        mn.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                "com/hyperion/asm/patch/RenderHooks", "hookRainEnd", "()V"));
+                    }
+                    insn = next;
+                }
+                mn.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookRainBegin", "()V"));
                 modified = true;
             }
         }
@@ -163,10 +180,45 @@ public final class RenderPatches {
                         "com/hyperion/render/gl/TerrainRenderer", "markBlocksDirty", "(IIIIII)V"));
                 mn.instructions.insert(head);
                 modified = true;
+            } else if (ObfMappings.matchMethod(mn, "a", "func_72714_a", "renderSky", "(F)V", "(F)V")) {
+                InsnList head = new InsnList();
+                LabelNode cont = new LabelNode();
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookShouldSkipVanillaSky", "()Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(cont);
+                mn.instructions.insert(head);
+                modified = true;
             } else if (ObfMappings.matchMethod(mn, "a", "func_72712_a", "loadRenderers", "()V", "()V")) {
                 mn.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC,
                         "com/hyperion/asm/patch/RenderHooks", "hookResetRenderers", "()V"));
                 modified = true;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    // Overlay de agua vanilla: sem ele a profundidade da mao volta a marcar so a mao (a nevoa e do shader).
+    @SuppressWarnings("unchecked")
+    private static byte[] patchItemRenderer(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if ("(F)V".equals(mn.desc)
+                    && ObfMappings.matchMethodName(mn.name, null, "func_78448_c", "renderWarpedTextureOverlay")) {
+                InsnList head = new InsnList();
+                LabelNode cont = new LabelNode();
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                        "com/hyperion/asm/patch/RenderHooks", "hookSkipWaterOverlay", "()Z"));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(cont);
+                mn.instructions.insert(head);
+                modified = true;
+                break;
             }
         }
         return modified ? AsmUtils.writeClass(cn, true) : bytes;

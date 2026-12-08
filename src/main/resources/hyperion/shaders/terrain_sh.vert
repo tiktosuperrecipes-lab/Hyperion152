@@ -16,7 +16,7 @@ out vec2 v_LightCoord;
 out vec3 v_RelPos;
 out vec3 v_WorldPos;
 out float v_FogDist;
-out float v_IsWater;
+flat out int v_Mat;
 
 void main() {
     vec3 relPos = a_Pos + u_RegionOffset;
@@ -29,5 +29,5 @@ void main() {
     v_RelPos = relPos;
     v_WorldPos = relPos + u_CamPos;
     v_FogDist = length(viewPos.xyz);
-    v_IsWater = a_Light.z;
+    v_Mat = int(a_Light.z * 255.0 + 0.5);
 }

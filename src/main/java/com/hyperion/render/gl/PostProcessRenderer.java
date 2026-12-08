@@ -4,7 +4,6 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import com.hyperion.core.HyperionConfig;
-import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.EntityLiving;
 import net.minecraft.world.World;
@@ -21,12 +20,14 @@ public final class PostProcessRenderer {
 
     private static int curW = 0, curH = 0;
     private static int sceneFbo = 0, sceneColorTex = 0, sceneDepthTex = 0;
+    private static int worldDepthFbo = 0, worldDepthTex = 0; // profundidade do mundo antes da mao
+    private static boolean handCaptured = false;
     private static int envFbo = 0, envCloudTex = 0, envAoTex = 0;
-    private static int bloomFboA = 0, bloomTexA = 0;
-    private static int bloomFboB = 0, bloomTexB = 0;
+    private static int hdrFbo = 0, hdrTex = 0;
+    private static int ldrFbo = 0, ldrTex = 0;
     private static int quadVao = 0, quadVbo = 0;
 
-    private static ShaderProgram envShader, extractShader, blurShader, compositeShader;
+    private static ShaderProgram envShader, compositeShader, finalShader, fxaaShader;
     private static boolean shadersTried = false;
     private static boolean fboTried = false, fboValid = false;
 
@@ -47,24 +48,39 @@ public final class PostProcessRenderer {
         if (quadVbo != 0) { GL15.glDeleteBuffers(quadVbo); quadVbo = 0; }
         if (quadVao != 0) { GL30.glDeleteVertexArrays(quadVao); quadVao = 0; }
         if (envShader != null) { envShader.destroy(); envShader = null; }
-        if (extractShader != null) { extractShader.destroy(); extractShader = null; }
-        if (blurShader != null) { blurShader.destroy(); blurShader = null; }
         if (compositeShader != null) { compositeShader.destroy(); compositeShader = null; }
+        if (finalShader != null) { finalShader.destroy(); finalShader = null; }
+        if (fxaaShader != null) { fxaaShader.destroy(); fxaaShader = null; }
+        PostTemporal.reset();
+        PostBloom.reset();
+        PostEffects.reset();
+        PostWater.reset();
+        EntityShading.reset();
+        PhotonAtmosphere.reset();
+        PhotonLightColors.reset();
         shadersTried = false; fboTried = false; fboValid = false;
         activeThisFrame = false; compositeDoneThisFrame = false;
+    }
+
+    /** Cor da cena (alpha < 0 = distancia do LOD opaco). */
+    static int sceneColorTex() {
+        return sceneColorTex;
     }
 
     public static boolean isReady() {
         return HyperionConfig.enableGlRenderer && HyperionConfig.enableShaders && fboValid
                 && envShader != null && envShader.isValid()
-                && extractShader != null && extractShader.isValid()
-                && blurShader != null && blurShader.isValid()
-                && compositeShader != null && compositeShader.isValid();
+                && compositeShader != null && compositeShader.isValid()
+                && finalShader != null && finalShader.isValid()
+                && fxaaShader != null && fxaaShader.isValid();
     }
 
     public static void beginWorldRender() {
         activeThisFrame = false;
         compositeDoneThisFrame = false;
+        handCaptured = false;
+        PostWater.newFrame();
+        PhotonAtmosphere.endFrame();
         if (!HyperionConfig.enableGlRenderer || !HyperionConfig.enableShaders || !GlCapabilities.isGl33Supported()) {
             return;
         }
@@ -75,16 +91,20 @@ public final class PostProcessRenderer {
         savedPrevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, sceneFbo);
         activeThisFrame = true;
+        PhotonAtmosphere.beginFrame(mc);
     }
 
     public static void endWorldRender(float partialTicks) {
         if (!activeThisFrame || compositeDoneThisFrame) return;
         compositeDoneThisFrame = true;
         activeThisFrame = false;
+        boolean photon = PhotonAtmosphere.isActive();
+        PhotonAtmosphere.endFrame();
 
         Minecraft mc = Minecraft.getMinecraft();
         World world = mc != null ? mc.theWorld : null;
         EntityLiving viewer = mc != null ? mc.renderViewEntity : null;
+        if (mc != null) DebugView.poll(mc);
         if (mc == null || world == null || viewer == null || !isReady()) {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedPrevFbo);
             return;
@@ -93,6 +113,11 @@ public final class PostProcessRenderer {
         double camX = viewer.lastTickPosX + (viewer.posX - viewer.lastTickPosX) * partialTicks;
         double camY = viewer.lastTickPosY + (viewer.posY - viewer.lastTickPosY) * partialTicks;
         double camZ = viewer.lastTickPosZ + (viewer.posZ - viewer.lastTickPosZ) * partialTicks;
+        // Com a mao desenhada, a profundidade da cena so tem a mao; a do mundo foi copiada antes.
+        int worldDepth = handCaptured ? worldDepthTex : sceneDepthTex;
+        int handDepth = handCaptured ? sceneDepthTex : 0;
+        boolean hasHand = handCaptured;
+        handCaptured = false;
 
         FloatBuffer mvBuf = TerrainRenderer.getModelViewBuf();
         FloatBuffer prBuf = TerrainRenderer.getProjBuf();
@@ -104,13 +129,8 @@ public final class PostProcessRenderer {
         invert4x4(TMP_M, INV_M);
         INV_PROJ_BUF.clear(); INV_PROJ_BUF.put(INV_M); INV_PROJ_BUF.flip();
 
-        boolean underwater = viewer.isInsideOfMaterial(Material.water) || viewer.isInsideOfMaterial(Material.lava);
-        boolean hasSky = world.provider == null || !world.provider.hasNoSky;
-        int enableClouds = (hasSky && !underwater) ? 1 : 0;
-        float rain = world.getRainStrength(partialTicks);
-        float timeSec = TerrainRenderer.getTimeSec();
+        PhotonAtmosphere.update(mc, world, viewer, partialTicks);
         int hw = Math.max(1, curW >> 1), hh = Math.max(1, curH >> 1);
-        int bw = Math.max(1, curW >> 2), bh = Math.max(1, curH >> 2);
 
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(false);
@@ -119,81 +139,122 @@ public final class PostProcessRenderer {
         GL11.glDisable(GL11.GL_ALPHA_TEST);
         GL30.glBindVertexArray(quadVao);
 
+        // 0. Cores de luz do quadro (lidas pelo terreno/LOD)
+        PhotonAtmosphere.bindTextures(2, 3, 4, 5);
+        PhotonLightColors.render(2, 3, 4, 5, (float) camX, (float) camY, (float) camZ, photon);
+
         // 1. Half-res: SSAO + Nuvens Volumetricas
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, envFbo);
         GL11.glViewport(0, 0, hw, hh);
-        bindTex(0, sceneDepthTex);
+        bindTex(0, worldDepth);
         bindTex(1, sceneColorTex);
         envShader.bind();
         envShader.setUniform1i("u_DepthTex", 0);
         envShader.setUniform1i("u_SceneTex", 1);
+        envShader.setUniform1i("u_WorleyBubbly", 3);
+        envShader.setUniform1i("u_WorleySwirley", 4);
+        PhotonAtmosphere.applyUniforms(envShader, 2, 5);
         envShader.setUniformMatrix4("u_InvProj", INV_PROJ_BUF);
+        prBuf.rewind();
+        envShader.setUniformMatrix4("u_Proj", prBuf);
         envShader.setUniformMatrix4("u_InvView", INV_MV_BUF);
         envShader.setUniform3f("u_CamPos", (float) camX, (float) camY, (float) camZ);
-        envShader.setUniform3f("u_LightDir", ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());
-        envShader.setUniform1f("u_SunStrength", ShadowRenderer.getSunStrength());
-        envShader.setUniform1f("u_DayFactor", ShadowRenderer.getDayFactor());
-        envShader.setUniform1f("u_Rain", rain);
-        envShader.setUniform1f("u_Time", timeSec);
-        envShader.setUniform1i("u_EnableClouds", enableClouds);
-        envShader.setUniform4f("u_FogColor", TerrainRenderer.getFogR(), TerrainRenderer.getFogG(), TerrainRenderer.getFogB(), 1.0F);
+        envShader.setUniform1i("u_EnableClouds", photon || PhotonAtmosphere.isUnderwaterSky() ? 1 : 0);
         envShader.setUniform2f("u_TexelSize", 1.0F / (float) hw, 1.0F / (float) hh);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
-
-        // 2. Quarter-res: Bloom Extract + Blur H/V
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, bloomFboA);
-        GL11.glViewport(0, 0, bw, bh);
-        bindTex(0, sceneColorTex);
-        extractShader.bind();
-        extractShader.setUniform1i("u_SceneTex", 0);
-        extractShader.setUniform2f("u_TexelSize", 1.0F / (float) curW, 1.0F / (float) curH);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
-
-        blurShader.bind();
-        blurShader.setUniform1i("u_Tex", 0);
-        for (int pass = 0; pass < 2; pass++) {
-            float scale = pass == 0 ? 1.0F : 2.0F;
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, bloomFboB);
-            bindTex(0, bloomTexA);
-            blurShader.setUniform2f("u_Step", scale / (float) bw, 0.0F);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
-
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, bloomFboA);
-            bindTex(0, bloomTexB);
-            blurShader.setUniform2f("u_Step", 0.0F, scale / (float) bh);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        envShader.setUniform1f("u_FrameOffset", PostTemporal.frameOffset());
+        boolean vl = photon && HyperionConfig.enableVolumetricLight && TerrainRenderer.isShadowReadyThisFrame() && ShadowRenderer.hasDepthTex();
+        if (vl) {
+            ShadowRenderer.bindOpaqueShadow(6);
+            PhotonLightColors.bindCloudShadow(7);
+            envShader.setUniformMatrix4("u_VlShadowMatrix", ShadowRenderer.getShadowMatrix());
         }
+        envShader.setUniform1i("u_VlShadow", 6);
+        envShader.setUniform1i("u_VlCloudShadow", 7);
+        envShader.setUniform3f("u_VlLightDir",
+                ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());
+        envShader.setUniform1i("u_VlActive", vl ? 1 : 0);
+        envShader.setUniform1f("u_VlSkyDist", PhotonAtmosphere.getFarDist());
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        bindTex(7, 0);
 
-        // 3. Composite final no FBO alvo (tela)
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedPrevFbo);
+        // 2. Composite (ceu, nuvens, nevoa) em HDR linear
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, hdrFbo);
         GL11.glViewport(0, 0, curW, curH);
         bindTex(0, sceneColorTex);
-        bindTex(1, sceneDepthTex);
+        bindTex(1, worldDepth);
         bindTex(2, envCloudTex);
         bindTex(3, envAoTex);
-        bindTex(4, bloomTexA);
+        bindTex(4, handDepth);
+        bindTex(9, PostWater.hasFrame() ? PostWater.dataTex() : 0);
+        bindTex(10, PostWater.hasFrame() ? PostWater.depthTex() : 0);
+        PhotonAtmosphere.bindTextures(5, -1, -1, 6);
 
         compositeShader.bind();
         compositeShader.setUniform1i("u_SceneTex", 0);
         compositeShader.setUniform1i("u_DepthTex", 1);
         compositeShader.setUniform1i("u_CloudTex", 2);
         compositeShader.setUniform1i("u_AoTex", 3);
-        compositeShader.setUniform1i("u_BloomTex", 4);
+        compositeShader.setUniform1i("u_HandDepth", 4);
+        compositeShader.setUniform1i("u_TransData", 9);
+        compositeShader.setUniform1i("u_TransDepth", 10);
+        compositeShader.setUniform1i("u_HasTrans", PostWater.hasFrame() ? 1 : 0);
+        compositeShader.setUniform1i("u_HasHand", hasHand ? 1 : 0);
+        PhotonAtmosphere.applyUniforms(compositeShader, 5, 6);
         compositeShader.setUniformMatrix4("u_InvProj", INV_PROJ_BUF);
         compositeShader.setUniformMatrix4("u_InvView", INV_MV_BUF);
-        compositeShader.setUniform3f("u_LightDir", ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());
-        compositeShader.setUniform1f("u_SunStrength", ShadowRenderer.getSunStrength());
-        compositeShader.setUniform1f("u_DayFactor", ShadowRenderer.getDayFactor());
-        compositeShader.setUniform1f("u_Rain", rain);
-        compositeShader.setUniform1f("u_CamY", (float) camY);
-        compositeShader.setUniform1i("u_Underwater", underwater ? 1 : 0);
-        compositeShader.setUniform1i("u_HasSky", hasSky ? 1 : 0);
-        compositeShader.setUniform4f("u_FogColor", TerrainRenderer.getFogR(), TerrainRenderer.getFogG(), TerrainRenderer.getFogB(), 1.0F);
+        compositeShader.setUniform3f("u_CamPos", (float) camX, (float) camY, (float) camZ);
+        compositeShader.setUniform1i("u_PhotonActive", photon ? 1 : 0);
+        compositeShader.setUniform1i("u_Debug", DebugView.mode());
+        compositeShader.setUniform1i("u_VlActive", vl ? 1 : 0);
+        compositeShader.setUniform1f("u_FarDist", PhotonAtmosphere.getFarDist());
         compositeShader.setUniform2f("u_EnvTexel", 1.0F / (float) hw, 1.0F / (float) hh);
+        compositeShader.setUniform1f("u_FrameOffset", PostTemporal.frameOffset());
+        compositeShader.setUniform1i("u_SkyExtras", HyperionConfig.enableSkyExtras ? 1 : 0);
+        TerrainRenderer.applyPostFogUniforms(compositeShader);
+        compositeShader.setUniform1i("u_Dimension", world.provider != null ? world.provider.dimensionId : 0);
+        compositeShader.setUniformMatrix4("u_Proj", prBuf);
+        compositeShader.setUniformMatrix4("u_View", mvBuf);
+        compositeShader.setUniform3f("u_LightDir",
+                ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());
+        boolean shadowOk = TerrainRenderer.isShadowReadyThisFrame();
+        compositeShader.setUniform1i("u_ShadowValid", shadowOk ? 1 : 0);
+        compositeShader.setUniform1f("u_ShadowDist", ShadowRenderer.getShadowDistance());
+        if (shadowOk) compositeShader.setUniformMatrix4("u_ShadowMatrix", ShadowRenderer.getShadowMatrix());
+        prBuf.rewind(); mvBuf.rewind();
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        PhotonAtmosphere.unbindTextures(5, 6);
+
+        // 3. TAA + exposicao automatica, 4. bloom
+        // 2b. Translucidos (agua: refracao, SSR, absorcao) sobre os opacos compostos
+        int hdrIn = PostWater.render(hdrTex, worldDepth, handDepth, hasHand, INV_PROJ_BUF, prBuf, INV_MV_BUF, mvBuf,
+                (float) camX, (float) camY, (float) camZ);
+        PostTemporal.render(hdrIn, worldDepth, handDepth, hasHand, sceneColorTex, INV_PROJ_BUF, INV_MV_BUF, mvBuf, prBuf, camX, camY, camZ);
+        int fxTex = PostEffects.render(PostTemporal.historyTex(), worldDepth, sceneColorTex, handDepth, hasHand,
+                INV_PROJ_BUF, INV_MV_BUF, curW, curH);
+        PostBloom.render(fxTex);
+
+        // 5. Bloom + exposicao + tonemap (LDR, luma no alpha) e 6. FXAA no FBO alvo (tela)
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, ldrFbo);
+        GL11.glViewport(0, 0, curW, curH);
+        bindTex(0, fxTex);
+        bindTex(1, PostBloom.resultTex());
+        bindTex(2, PostTemporal.exposureTex());
+        finalShader.bind();
+        finalShader.setUniform1i("u_Hdr", 0);
+        finalShader.setUniform1i("u_Bloom", 1);
+        finalShader.setUniform1i("u_Exposure", 2);
+        finalShader.setUniform1f("u_FrameOffset", PostTemporal.frameOffset());
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, savedPrevFbo);
+        bindTex(0, ldrTex);
+        fxaaShader.bind();
+        fxaaShader.setUniform1i("u_Ldr", 0);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
 
         GL20.glUseProgram(0);
         GL30.glBindVertexArray(0);
+        PhotonAtmosphere.unbindTextures(2, 6);
         for (int u = 4; u >= 0; u--) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + u);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
@@ -205,7 +266,56 @@ public final class PostProcessRenderer {
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
-    private static void bindTex(int unit, int texId) {
+    public static boolean isActiveThisFrame() { return activeThisFrame && fboValid; }
+
+    /** Antes da mao (glClear de profundidade): guarda a profundidade do mundo; a mao vai para a cena. */
+    public static void beforeHand() {
+        if (!activeThisFrame || !fboValid || worldDepthFbo == 0) return;
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sceneFbo);
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, worldDepthFbo);
+        GL30.glBlitFramebuffer(0, 0, curW, curH, 0, 0, curW, curH, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, sceneFbo);
+        handCaptured = true;
+    }
+
+    /** Liga o G-buffer translucido (passe 1 do terreno); false = desenhar direto na cena. */
+    public static boolean beginTranslucentPass() {
+        if (!activeThisFrame || !fboValid || !PostWater.isValid()) return false;
+        PostWater.begin(sceneFbo);
+        return true;
+    }
+
+    /** O passe translucido desta frame aceita agua do LOD (G-buffer da agua disponivel). */
+    public static boolean canDeferLodWater() {
+        return activeThisFrame && fboValid && PostWater.isLodValid();
+    }
+
+    /** Liga o G-buffer da agua para as superficies do LOD; cena (cor com distancia do LOD, profundidade real) nas unidades dadas. */
+    public static boolean beginLodWaterPass(int sceneColorUnit, int sceneDepthUnit) {
+        if (!activeThisFrame || !fboValid || !PostWater.beginLod()) return false;
+        bindTex(sceneColorUnit, sceneColorTex);
+        bindTex(sceneDepthUnit, sceneDepthTex);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        return true;
+    }
+
+    public static void endLodWaterPass(int sceneColorUnit, int sceneDepthUnit) {
+        bindTex(sceneColorUnit, 0);
+        bindTex(sceneDepthUnit, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        PostWater.endLod();
+    }
+
+    static ShaderProgram beginWaterBackFaces(FloatBuffer mvp) {
+        return PostWater.beginBackFaces(sceneFbo, mvp);
+    }
+
+    public static void endTranslucentPass() {
+        GL11.glEnable(GL11.GL_ALPHA_TEST);
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, sceneFbo);
+    }
+
+    static void bindTex(int unit, int texId) {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
     }
@@ -213,13 +323,13 @@ public final class PostProcessRenderer {
     private static boolean ensureResources(int w, int h) {
         if (!shadersTried) {
             shadersTried = true;
-            envShader = new ShaderProgram("/hyperion/shaders/post_quad.vert", "/hyperion/shaders/post_env.frag");
-            extractShader = new ShaderProgram("/hyperion/shaders/post_quad.vert", "/hyperion/shaders/post_bloom_extract.frag");
-            blurShader = new ShaderProgram("/hyperion/shaders/post_quad.vert", "/hyperion/shaders/post_blur.frag");
-            compositeShader = new ShaderProgram("/hyperion/shaders/post_quad.vert", "/hyperion/shaders/post_composite.frag");
+            envShader = new ShaderProgram("/hyperion/shaders/post_photon.vert", "/hyperion/shaders/post_env.frag");
+            compositeShader = new ShaderProgram("/hyperion/shaders/post_photon.vert", "/hyperion/shaders/post_composite.frag");
+            finalShader = new ShaderProgram("/hyperion/shaders/post_quad.vert", "/hyperion/shaders/post_final.frag");
+            fxaaShader = new ShaderProgram("/hyperion/shaders/post_quad.vert", "/hyperion/shaders/post_fxaa.frag");
         }
-        if (envShader == null || !envShader.isValid() || extractShader == null || !extractShader.isValid()
-                || blurShader == null || !blurShader.isValid() || compositeShader == null || !compositeShader.isValid()) {
+        if (envShader == null || !envShader.isValid() || compositeShader == null || !compositeShader.isValid()
+                || finalShader == null || !finalShader.isValid() || fxaaShader == null || !fxaaShader.isValid()) {
             return false;
         }
         if (quadVao == 0) {
@@ -241,7 +351,6 @@ public final class PostProcessRenderer {
             fboTried = true; curW = w; curH = h;
             int prev = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
             int hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
-            int bw = Math.max(1, w >> 2), bh = Math.max(1, h >> 2);
 
             sceneColorTex = createTex(w, h, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_LINEAR);
             sceneDepthTex = createTex(w, h, GL14.GL_DEPTH_COMPONENT24, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_INT, GL11.GL_NEAREST);
@@ -250,6 +359,15 @@ public final class PostProcessRenderer {
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, sceneColorTex, 0);
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, sceneDepthTex, 0);
             boolean ok1 = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
+            worldDepthTex = createTex(w, h, GL14.GL_DEPTH_COMPONENT24, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_INT, GL11.GL_NEAREST);
+            worldDepthFbo = GL30.glGenFramebuffers();
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, worldDepthFbo);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, worldDepthTex, 0);
+            GL11.glDrawBuffer(GL11.GL_NONE);
+            GL11.glReadBuffer(GL11.GL_NONE);
+            if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                GL30.glDeleteFramebuffers(worldDepthFbo); worldDepthFbo = 0;
+            }
 
             envCloudTex = createTex(hw, hh, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_LINEAR);
             envAoTex = createTex(hw, hh, GL11.GL_RGBA8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, GL11.GL_LINEAR);
@@ -262,17 +380,13 @@ public final class PostProcessRenderer {
             GL20.glDrawBuffers(drawBufs);
             boolean ok2 = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
 
-            bloomTexA = createTex(bw, bh, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_LINEAR);
-            bloomFboA = GL30.glGenFramebuffers();
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, bloomFboA);
-            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, bloomTexA, 0);
-            boolean ok3 = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
-
-            bloomTexB = createTex(bw, bh, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_LINEAR);
-            bloomFboB = GL30.glGenFramebuffers();
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, bloomFboB);
-            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, bloomTexB, 0);
-            boolean ok4 = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
+            hdrTex = createTex(w, h, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_NEAREST);
+            hdrFbo = createFbo(hdrTex);
+            ldrTex = createTex(w, h, GL11.GL_RGBA8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, GL11.GL_LINEAR);
+            ldrFbo = createFbo(ldrTex);
+            boolean ok3 = hdrFbo != 0 && ldrFbo != 0;
+            boolean ok4 = PostTemporal.ensure(w, h) && PostBloom.ensure(w, h);
+            PostWater.ensure(w, h);
 
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prev);
             fboValid = ok1 && ok2 && ok3 && ok4;
@@ -280,7 +394,19 @@ public final class PostProcessRenderer {
         return fboValid;
     }
 
-    private static int createTex(int w, int h, int intFmt, int fmt, int type, int filter) {
+    /** FBO com uma textura de cor; 0 se incompleto. Deixa o FBO criado ligado. */
+    static int createFbo(int texId) {
+        int id = GL30.glGenFramebuffers();
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, id);
+        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texId, 0);
+        if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+            GL30.glDeleteFramebuffers(id);
+            return 0;
+        }
+        return id;
+    }
+
+    static int createTex(int w, int h, int intFmt, int fmt, int type, int filter) {
         int id = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, intFmt, w, h, 0, fmt, type, (ByteBuffer) null);
@@ -295,18 +421,20 @@ public final class PostProcessRenderer {
     private static void destroyFbos() {
         if (sceneColorTex != 0) { GL11.glDeleteTextures(sceneColorTex); sceneColorTex = 0; }
         if (sceneDepthTex != 0) { GL11.glDeleteTextures(sceneDepthTex); sceneDepthTex = 0; }
+        if (worldDepthFbo != 0) { GL30.glDeleteFramebuffers(worldDepthFbo); worldDepthFbo = 0; }
+        if (worldDepthTex != 0) { GL11.glDeleteTextures(worldDepthTex); worldDepthTex = 0; }
         if (sceneFbo != 0) { GL30.glDeleteFramebuffers(sceneFbo); sceneFbo = 0; }
         if (envCloudTex != 0) { GL11.glDeleteTextures(envCloudTex); envCloudTex = 0; }
         if (envAoTex != 0) { GL11.glDeleteTextures(envAoTex); envAoTex = 0; }
         if (envFbo != 0) { GL30.glDeleteFramebuffers(envFbo); envFbo = 0; }
-        if (bloomTexA != 0) { GL11.glDeleteTextures(bloomTexA); bloomTexA = 0; }
-        if (bloomFboA != 0) { GL30.glDeleteFramebuffers(bloomFboA); bloomFboA = 0; }
-        if (bloomTexB != 0) { GL11.glDeleteTextures(bloomTexB); bloomTexB = 0; }
-        if (bloomFboB != 0) { GL30.glDeleteFramebuffers(bloomFboB); bloomFboB = 0; }
+        if (hdrTex != 0) { GL11.glDeleteTextures(hdrTex); hdrTex = 0; }
+        if (hdrFbo != 0) { GL30.glDeleteFramebuffers(hdrFbo); hdrFbo = 0; }
+        if (ldrTex != 0) { GL11.glDeleteTextures(ldrTex); ldrTex = 0; }
+        if (ldrFbo != 0) { GL30.glDeleteFramebuffers(ldrFbo); ldrFbo = 0; }
         fboValid = false;
     }
 
-    private static void invert4x4(float[] m, float[] out) {
+    static void invert4x4(float[] m, float[] out) {
         float[] inv = new float[16];
         inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
         inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];

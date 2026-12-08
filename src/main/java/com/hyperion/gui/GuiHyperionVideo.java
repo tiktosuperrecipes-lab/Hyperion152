@@ -13,6 +13,7 @@ public class GuiHyperionVideo extends GuiScreen {
     private static final int TAB_RENDER = 0;
     private static final int TAB_CPU_CHUNK = 1;
     private static final int TAB_LOD = 2;
+    private static final int TAB_SHADERS = 3;
 
     private final GuiScreen parent;
     private int activeTab = TAB_RENDER;
@@ -34,6 +35,13 @@ public class GuiHyperionVideo extends GuiScreen {
     private GuiOptionWidgets.IntSliderButton sldLodDist;
     private GuiButton btnClearLodCache;
 
+    private GuiOptionWidgets.ToggleButton btnVl;
+    private GuiOptionWidgets.ToggleButton btnSkyExtras;
+    private GuiOptionWidgets.ToggleButton btnDof;
+    private GuiOptionWidgets.IntSliderButton sldDof;
+    private GuiOptionWidgets.ToggleButton btnMotionBlur;
+    private GuiOptionWidgets.IntSliderButton sldMotionBlur;
+
     public GuiHyperionVideo(GuiScreen parent) {
         this.parent = parent;
     }
@@ -43,11 +51,12 @@ public class GuiHyperionVideo extends GuiScreen {
     public void initGui() {
         this.buttonList.clear();
 
-        int tabW = 100;
+        int tabW = 75;
         int startX = this.width / 2 - 154;
         this.buttonList.add(new GuiButton(10, startX, 28, tabW, 20, "Render & GL"));
-        this.buttonList.add(new GuiButton(11, startX + 104, 28, tabW, 20, "CPU & Chunks"));
-        this.buttonList.add(new GuiButton(12, startX + 208, 28, tabW, 20, "LODs (DH)"));
+        this.buttonList.add(new GuiButton(11, startX + 78, 28, tabW, 20, "CPU & Chunks"));
+        this.buttonList.add(new GuiButton(12, startX + 156, 28, tabW, 20, "LODs (DH)"));
+        this.buttonList.add(new GuiButton(13, startX + 234, 28, tabW, 20, "Shaders"));
 
         int colLeft = this.width / 2 - 155;
         int colRight = this.width / 2 + 5;
@@ -79,6 +88,20 @@ public class GuiHyperionVideo extends GuiScreen {
             this.buttonList.add(btnEntityAct);
             this.buttonList.add(sldActRange);
             this.buttonList.add(btnAsyncChunk);
+        } else if (activeTab == TAB_SHADERS) {
+            btnVl = new GuiOptionWidgets.ToggleButton(400, colLeft, y0, 150, 20, "Luz Volumetrica", HyperionConfig.enableVolumetricLight);
+            btnSkyExtras = new GuiOptionWidgets.ToggleButton(401, colRight, y0, 150, 20, "Cirros/Aurora", HyperionConfig.enableSkyExtras);
+            btnDof = new GuiOptionWidgets.ToggleButton(402, colLeft, y0 + 28, 150, 20, "Prof. de Campo", HyperionConfig.enableDof);
+            sldDof = new GuiOptionWidgets.IntSliderButton(403, colRight, y0 + 28, 150, 20, "Forca DOF", "", 1, 10, 1, HyperionConfig.dofStrength);
+            btnMotionBlur = new GuiOptionWidgets.ToggleButton(404, colLeft, y0 + 56, 150, 20, "Motion Blur", HyperionConfig.enableMotionBlur);
+            sldMotionBlur = new GuiOptionWidgets.IntSliderButton(405, colRight, y0 + 56, 150, 20, "Forca Blur", "%", 10, 100, 10, HyperionConfig.motionBlurStrength);
+
+            this.buttonList.add(btnVl);
+            this.buttonList.add(btnSkyExtras);
+            this.buttonList.add(btnDof);
+            this.buttonList.add(sldDof);
+            this.buttonList.add(btnMotionBlur);
+            this.buttonList.add(sldMotionBlur);
         } else {
             btnLodEnabled = new GuiOptionWidgets.ToggleButton(300, colLeft, y0, 150, 20, "LODs Ativos", HyperionConfig.enableLodRenderer);
             sldLodDist = new GuiOptionWidgets.IntSliderButton(301, colRight, y0, 150, 20, "Dist LOD", " ch", 16, 192, 8, HyperionConfig.lodDistanceChunks);
@@ -98,6 +121,7 @@ public class GuiHyperionVideo extends GuiScreen {
         if (btn.id == 10) { applySliders(); activeTab = TAB_RENDER; initGui(); return; }
         if (btn.id == 11) { applySliders(); activeTab = TAB_CPU_CHUNK; initGui(); return; }
         if (btn.id == 12) { applySliders(); activeTab = TAB_LOD; initGui(); return; }
+        if (btn.id == 13) { applySliders(); activeTab = TAB_SHADERS; initGui(); return; }
         if (btn.id == 2000) { applySliders(); HyperionConfig.save(); this.mc.displayGuiScreen(parent); return; }
 
         if (btn == btnClearLodCache) {
@@ -116,6 +140,14 @@ public class GuiHyperionVideo extends GuiScreen {
         } else if (btn == btnShaders) {
             HyperionConfig.enableShaders = btnShaders.toggle();
             if (!HyperionConfig.enableShaders) ShadowRenderer.reset();
+        } else if (btn == btnVl) {
+            HyperionConfig.enableVolumetricLight = btnVl.toggle();
+        } else if (btn == btnSkyExtras) {
+            HyperionConfig.enableSkyExtras = btnSkyExtras.toggle();
+        } else if (btn == btnDof) {
+            HyperionConfig.enableDof = btnDof.toggle();
+        } else if (btn == btnMotionBlur) {
+            HyperionConfig.enableMotionBlur = btnMotionBlur.toggle();
         } else if (btn == btnCpuOpts) {
             HyperionConfig.enableCpuOpts = btnCpuOpts.toggle();
         } else if (btn == btnEntityAct) {
@@ -141,6 +173,8 @@ public class GuiHyperionVideo extends GuiScreen {
         if (sldShadowRes != null) HyperionConfig.shadowResolution = sldShadowRes.getValue();
         if (sldActRange != null) HyperionConfig.entityActivationRange = sldActRange.getValue();
         if (sldLodDist != null) HyperionConfig.lodDistanceChunks = sldLodDist.getValue();
+        if (sldDof != null) HyperionConfig.dofStrength = sldDof.getValue();
+        if (sldMotionBlur != null) HyperionConfig.motionBlurStrength = sldMotionBlur.getValue();
     }
 
     @Override

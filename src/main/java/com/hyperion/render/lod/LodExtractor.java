@@ -94,76 +94,71 @@ public final class LodExtractor {
         int baseZ = chunk.zPosition << 4;
         int maxScanY = Math.min(255, (topSection << 4) + 15);
         boolean anySolid = false;
+        ChunkSource src = new ChunkSource(storages);
 
         for (int lz = 0; lz < 16; lz++) {
             int wz = baseZ + lz;
             for (int lx = 0; lx < 16; lx++) {
-                int wx = baseX + lx;
-                int idx = (lz << 4) | lx;
-                BiomeGenBase biome = resolveBiomeFast(world, biomeArray, idx, wx, wz);
-
-                int foundY = -1;
-                int foundColor = 0x7A7A7A;
-                byte foundType = LodColumnData.TYPE_EMPTY;
-                byte foundSky = 15;
-
-                for (int y = maxScanY; y >= 0; y--) {
-                    ExtendedBlockStorage ebs = storages[y >> 4];
-                    if (ebs == null) {
-                        y = (y & ~15);
-                        continue;
-                    }
-                    int ly = y & 15;
-                    int id = ebs.getExtBlockID(lx, ly, lz);
-                    if (id <= 0 || id >= Block.blocksList.length || isIgnoredSurfaceBlock(id)) {
-                        continue;
-                    }
-                    Block block = Block.blocksList[id];
-                    if (block == null) {
-                        continue;
-                    }
-
-                    foundY = y;
-                    if (id == Block.waterStill.blockID || id == Block.waterMoving.blockID) {
-                        foundType = LodColumnData.TYPE_WATER;
-                    } else {
-                        foundType = LodColumnData.TYPE_SOLID;
-                    }
-
-                    int meta = ebs.getExtBlockMetadata(lx, ly, lz);
-                    foundColor = resolveBlockColor(block, id, meta, biome);
-                    if (y < 255) {
-                        ExtendedBlockStorage above = storages[(y + 1) >> 4];
-                        foundSky = above != null
-                                ? (byte) above.getExtSkylightValue(lx, (y + 1) & 15, lz)
-                                : 15;
-                    }
-                    anySolid = true;
-                    break;
-                }
-
-                data.topY[idx] = (short) foundY;
-                data.topColor[idx] = foundColor;
-                data.topType[idx] = foundType;
-                data.skyLight[idx] = foundSky;
+                src.biome = resolveBiomeFast(world, biomeArray, (lz << 4) | lx, baseX + lx, wz);
+                if (LodColumnScanner.scan(src, lx, lz, maxScanY, data)) anySolid = true;
             }
         }
         return anySolid ? data : null;
     }
 
+    /** Blocos de um chunk carregado; a cor usa o bioma da coluna atual. */
+    private static final class ChunkSource implements LodColumnScanner.Source {
+        private final ExtendedBlockStorage[] st;
+        BiomeGenBase biome;
+
+        ChunkSource(ExtendedBlockStorage[] st) { this.st = st; }
+
+        private ExtendedBlockStorage at(int y) {
+            return (y < 0 || y > 255) ? null : st[y >> 4];
+        }
+
+        @Override public boolean sectionEmpty(int sy) { return st[sy] == null || st[sy].isEmpty(); }
+
+        @Override public int id(int lx, int y, int lz) {
+            ExtendedBlockStorage e = at(y);
+            return e == null ? 0 : e.getExtBlockID(lx, y & 15, lz);
+        }
+
+        @Override public int meta(int lx, int y, int lz) {
+            ExtendedBlockStorage e = at(y);
+            return e == null ? 0 : e.getExtBlockMetadata(lx, y & 15, lz);
+        }
+
+        @Override public int sky(int lx, int y, int lz) {
+            ExtendedBlockStorage e = at(y);
+            return e == null ? 15 : e.getExtSkylightValue(lx, y & 15, lz);
+        }
+
+        @Override public int color(Block block, int id, int meta) {
+            return resolveBlockColor(block, id, meta, biome);
+        }
+    }
+
+    private static boolean[] ignored;
+
+    /** Blocos que o LOD trata como ar: plantas/decoracao e tudo que e vazado ou transparente (vidro, grade, cerca). */
     public static boolean isIgnoredSurfaceBlock(int id) {
-        return id == Block.tallGrass.blockID
-                || id == Block.plantYellow.blockID
-                || id == Block.plantRed.blockID
-                || id == Block.deadBush.blockID
-                || id == Block.torchWood.blockID
-                || id == Block.redstoneWire.blockID
-                || id == Block.sapling.blockID
-                || id == Block.reed.blockID
-                || id == Block.waterlily.blockID
-                || id == Block.mushroomBrown.blockID
-                || id == Block.mushroomRed.blockID
-                || id == Block.vine.blockID;
+        boolean[] t = ignored;
+        if (t == null) {
+            t = new boolean[Block.blocksList.length];
+            Block[] list = { Block.tallGrass, Block.plantYellow, Block.plantRed, Block.deadBush, Block.torchWood,
+                    Block.redstoneWire, Block.sapling, Block.reed, Block.waterlily, Block.mushroomBrown,
+                    Block.mushroomRed, Block.vine,
+                    Block.glass, Block.thinGlass, Block.fenceIron, Block.fence, Block.netherFence, Block.fenceGate,
+                    Block.ladder, Block.signPost, Block.signWall, Block.rail, Block.railPowered, Block.railDetector,
+                    Block.railActivator, Block.lever, Block.stoneButton, Block.woodenButton, Block.pressurePlateStone,
+                    Block.pressurePlatePlanks, Block.pressurePlateGold, Block.pressurePlateIron,
+                    Block.torchRedstoneIdle, Block.torchRedstoneActive, Block.tripWire, Block.tripWireSource,
+                    Block.web, Block.flowerPot, Block.skull };
+            for (Block b : list) if (b != null) t[b.blockID] = true;
+            ignored = t;
+        }
+        return id > 0 && id < t.length && t[id];
     }
 
     public static int getColorForIdMeta(int id, int meta) {

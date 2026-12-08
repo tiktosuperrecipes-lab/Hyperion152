@@ -6,7 +6,9 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.FloatBuffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.lwjgl.opengl.GL11;
@@ -152,6 +154,13 @@ public class ShaderProgram {
     }
 
     private static String readResource(String path) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        appendResource(path, sb, new HashSet<String>());
+        return sb.toString();
+    }
+
+    // Suporta #include "arquivo.glsl" (resolvido em /hyperion/shaders/lib/, cada arquivo uma vez).
+    private static void appendResource(String path, StringBuilder sb, Set<String> included) throws IOException {
         InputStream in = ShaderProgram.class.getResourceAsStream(path);
         if (in == null) {
             throw new IOException("Shader nao encontrado no jar: " + path);
@@ -159,12 +168,18 @@ public class ShaderProgram {
         BufferedReader reader = null;
         try {
             reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
-            StringBuilder sb = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) {
+                String t = line.trim();
+                if (t.startsWith("#include \"") && t.endsWith("\"") && t.length() > 11) {
+                    String lib = "/hyperion/shaders/lib/" + t.substring(10, t.length() - 1);
+                    if (included.add(lib)) {
+                        appendResource(lib, sb, included);
+                    }
+                    continue;
+                }
                 sb.append(line).append('\n');
             }
-            return sb.toString();
         } finally {
             if (reader != null) {
                 reader.close();

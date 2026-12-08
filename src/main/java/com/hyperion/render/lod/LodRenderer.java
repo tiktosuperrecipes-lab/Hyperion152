@@ -7,13 +7,19 @@ import java.util.Map;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.core.HyperionStats;
 import com.hyperion.render.gl.GlCapabilities;
+import com.hyperion.render.gl.PhotonAtmosphere;
+import com.hyperion.render.gl.PhotonLightColors;
 import com.hyperion.render.gl.PostProcessRenderer;
+import com.hyperion.render.gl.RealChunkMask;
 import com.hyperion.render.gl.ShaderProgram;
+import com.hyperion.render.gl.ShadowRenderer;
+import com.hyperion.render.gl.TerrainRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.EntityLiving;
 import net.minecraft.world.World;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
@@ -42,6 +48,13 @@ public final class LodRenderer {
     private static LodSectors.SectorGpu[] opaqueSectors = new LodSectors.SectorGpu[512];
     private static LodSectors.SectorGpu[] nearSectors = new LodSectors.SectorGpu[128];
 
+    /** Estado do passe opaco guardado para as superficies de agua (desenhadas no passe translucido do terreno). */
+    private static boolean waterPending = false;
+    private static int waterOpCount = 0, waterNearCount = 0;
+    private static double waterCamX, waterCamY, waterCamZ;
+    private static boolean drawOpaqueOnly = false;
+    private static float waterFadeNearStart, realP10, realP14, waterPt;
+
     private LodRenderer() {
     }
 
@@ -67,9 +80,15 @@ public final class LodRenderer {
 
     public static float getFogStart() { return Math.max(256.0F, HyperionConfig.lodDistanceChunks * 16.0F) * 0.55F; }
     public static float getFogEnd() { return Math.max(256.0F, HyperionConfig.lodDistanceChunks * 16.0F) * 1.02F; }
-    public static String getDebugInfo() { return LodSectors.debug(); }
+    static final int MASK_UNIT = 12;
+    /** Diagnostico da frame (/hyperion stats). */
+    private static String frameInfo = "";
+
+    public static String getDebugInfo() { return LodSectors.debug() + " | " + frameInfo + " | " + LodWaterPass.debugInfo(); }
 
     public static boolean render(EntityLiving viewer, double partialTicks) {
+        waterPending = false;
+        RealChunkMask.setLodDrawn(false);
         if (!HyperionConfig.enableLodRenderer) { HyperionStats.lastLodDrawn = 0; return false; }
         Minecraft mc = Minecraft.getMinecraft();
         World world = mc != null ? mc.theWorld : null;
@@ -100,6 +119,7 @@ public final class LodRenderer {
         GL11.glGetFloat(GL11.GL_FOG_COLOR, FOG_BUF);
 
         MV_BUF.get(MV_ARR); PROJ_BUF.get(PROJ_ARR);
+        realP10 = PROJ_ARR[10]; realP14 = PROJ_ARR[14];
         float lodDistBlocks = Math.max(256.0F, HyperionConfig.lodDistanceChunks * 16.0F);
         float zNear = 16.0F, zFar = lodDistBlocks * 2.4F;
         PROJ_ARR[10] = -(zFar + zNear) / (zFar - zNear);
@@ -112,6 +132,16 @@ public final class LodRenderer {
         float realEdge = realRadiusChunks * 16.0F;
         float fadeNearStart = Math.max(16.0F, realEdge - 24.0F);
         float fadeNearEnd = Math.max(fadeNearStart + 4.0F, realEdge - 6.0F);
+        // Mascara dos chunks reais: o LOD some exatamente onde o terreno real desenha (sem circulo nem faixa de fade).
+        int camCx = ((int) Math.floor(camX)) >> 4, camCz = ((int) Math.floor(camZ)) >> 4;
+        if (HyperionConfig.enableGlRenderer) {
+            RealChunkMask.update(camCx, camCz, realRadiusChunks, COVERAGE, LodSectors.coverVersion);
+        }
+        boolean masked = HyperionConfig.enableGlRenderer && RealChunkMask.isActive();
+        if (masked) {
+            fadeNearStart = -1.0F;
+            fadeNearEnd = 0.0F;
+        }
         float fadeStartSq = fadeNearStart * fadeNearStart;
         float nearLimitSq = fadeNearEnd * fadeNearEnd;
 
@@ -124,7 +154,7 @@ public final class LodRenderer {
             float minZ = (float) ((double) (sec.sectorZ << 6) - camZ);
             float farX = Math.max(Math.abs(minX), Math.abs(minX + 64.0F));
             float farZ = Math.max(Math.abs(minZ), Math.abs(minZ + 64.0F));
-            if (farX * farX + farZ * farZ < fadeStartSq) continue;
+            if (masked ? fullyReal(sec) : farX * farX + farZ * farZ < fadeStartSq) continue;
 
             float minY = (float) ((double) sec.minY - camY);
             float maxY = (float) ((double) sec.maxY - camY);
@@ -132,7 +162,7 @@ public final class LodRenderer {
 
             float cx = minX < 0.0F ? (minX + 64.0F < 0.0F ? minX + 64.0F : 0.0F) : minX;
             float cz = minZ < 0.0F ? (minZ + 64.0F < 0.0F ? minZ + 64.0F : 0.0F) : minZ;
-            if (cx * cx + cz * cz <= nearLimitSq) {
+            if (!masked && cx * cx + cz * cz <= nearLimitSq) {
                 if (nearCount >= nearSectors.length) nearSectors = Arrays.copyOf(nearSectors, nearSectors.length << 1);
                 nearSectors[nearCount++] = sec;
             } else {
@@ -142,6 +172,7 @@ public final class LodRenderer {
         }
 
         if (opCount == 0 && nearCount == 0) {
+            frameInfo = "nothing visible";
             HyperionStats.lastLodDrawn = 0;
             return false;
         }
@@ -155,17 +186,38 @@ public final class LodRenderer {
         boolean useRich = HyperionConfig.enableShaders && ensureRichShader();
         boolean encodeDist = useRich && PostProcessRenderer.isReady();
         ShaderProgram activeSh = useRich ? richShader : shader;
+        // Com o G-buffer da agua disponivel, as superficies de agua saem do passe opaco (vao para o post_water).
+        boolean deferWater = encodeDist && HyperionConfig.enableGlRenderer && PostProcessRenderer.canDeferLodWater()
+                && LodWaterPass.ensureShader();
+        drawOpaqueOnly = deferWater;
 
         activeSh.bind();
         activeSh.setUniformMatrix4("u_ModelView", MV_BUF);
         activeSh.setUniformMatrix4("u_Projection", PROJ_BUF);
         activeSh.setUniform1i("u_Lightmap", 1);
         activeSh.setUniform4f("u_FogColor", FOG_BUF.get(0), FOG_BUF.get(1), FOG_BUF.get(2), FOG_BUF.get(3));
-        activeSh.setUniform1f("u_FogStart", getFogStart());
-        activeSh.setUniform1f("u_FogEnd", getFogEnd());
+        boolean photonFog = PhotonAtmosphere.isActive() || TerrainRenderer.isPostFog();
+        activeSh.setUniform1f("u_FogStart", photonFog ? 1.0e6F : getFogStart());
+        activeSh.setUniform1f("u_FogEnd", photonFog ? 1.0e6F + 1.0F : getFogEnd());
         activeSh.setUniform1f("u_FadeNearStart", fadeNearStart);
         activeSh.setUniform1f("u_FadeNearEnd", fadeNearEnd);
-        if (useRich) applyLightUniforms(activeSh, world, (float) partialTicks);
+        RealChunkMask.apply(activeSh, MASK_UNIT, camX, camZ);
+        if (useRich) {
+            bindPhotonUniforms(activeSh, world, (float) partialTicks);
+            activeSh.setUniform1i("u_ShadowMap", 2);
+            activeSh.setUniform1i("u_ShadowMapOpaque", 4);
+            activeSh.setUniform1i("u_ShadowColor", 5);
+            activeSh.setUniform1i("u_ShadowDepth", 6);
+            activeSh.setUniform1i("u_PhLinear", encodeDist ? 1 : 0);
+            boolean noise = PhotonAtmosphere.hasNoiseTexture();
+            if (noise) {
+                PhotonAtmosphere.bindTextures(-1, -1, -1, 8);
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            }
+            activeSh.setUniform1i("u_LodNoise", 8);
+            activeSh.setUniform1i("u_LodNoiseOn", noise ? 1 : 0);
+            activeSh.setUniform3f("u_NoiseOrigin", mod5(camX), mod5(camY), mod5(camZ));
+        }
 
         if (opCount > 0) {
             GL11.glDisable(GL11.GL_BLEND);
@@ -184,8 +236,15 @@ public final class LodRenderer {
                 GL11.glColorMask(true, true, true, false);
                 activeSh.setUniform1i("u_EncodeDist", 2);
                 drawList(activeSh, nearSectors, nearCount, camX, camY, camZ);
-                GL11.glColorMask(true, true, true, true);
                 GL11.glDisable(GL11.GL_BLEND);
+
+                GL11.glColorMask(false, false, false, true);
+                GL11.glDepthMask(false);
+                GL11.glDepthFunc(GL11.GL_LEQUAL);
+                activeSh.setUniform1i("u_EncodeDist", 3);
+                drawList(activeSh, nearSectors, nearCount, camX, camY, camZ);
+                GL11.glDepthMask(true);
+                GL11.glColorMask(true, true, true, true);
             } else {
                 GL11.glEnable(GL11.GL_BLEND);
                 GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -197,13 +256,51 @@ public final class LodRenderer {
 
         GL30.glBindVertexArray(0);
         GL20.glUseProgram(0);
+        RealChunkMask.unbind(MASK_UNIT);
         GL11.glEnable(GL11.GL_ALPHA_TEST);
+        frameInfo = "op=" + opCount + " near=" + nearCount + " mask=" + (masked ? 1 : 0)
+                + " deferWater=" + (deferWater ? 1 : 0) + " rich=" + (useRich ? 1 : 0) + " enc=" + (encodeDist ? 1 : 0);
         if (!HyperionConfig.enableGlRenderer) mc.entityRenderer.disableLightmap(partialTicks);
 
         GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+        if (deferWater) {
+            waterPending = true;
+            waterOpCount = opCount; waterNearCount = nearCount;
+            waterCamX = camX; waterCamY = camY; waterCamZ = camZ;
+            waterFadeNearStart = fadeNearStart;
+            waterPt = (float) partialTicks;
+        }
         int drawn = opCount + nearCount;
+        RealChunkMask.setLodDrawn(masked && drawn > 0);
         HyperionStats.lastLodDrawn = drawn;
         return drawn > 0;
+    }
+
+    /** O passe translucido do terreno vai desenhar a agua do LOD nesta frame (precisa abrir o G-buffer). */
+    public static boolean hasWaterThisFrame() {
+        return waterPending;
+    }
+
+    /** Superficies de agua do LOD no G-buffer da agua; chamar logo apos abrir o passe translucido. */
+    public static void renderWaterGbuffer() {
+        // Sem consumir: em Fancy o passe translucido roda duas vezes (sortAndRender e renderAllRenderLists) e o
+        // segundo limpa o G-buffer; waterPending so zera no proximo LodRenderer.render.
+        if (!waterPending) return;
+        World world = lastWorld;
+        if (world == null) return;
+        LodWaterPass.render(world, waterPt, opaqueSectors, waterOpCount, nearSectors, waterNearCount,
+                MV_BUF, PROJ_BUF, waterCamX, waterCamY, waterCamZ, waterFadeNearStart, realP10, realP14);
+    }
+
+    /** Uniforms de luz/cores do Photon comuns aos shaders do LOD (unidades 3 e 7). */
+    static void bindPhotonUniforms(ShaderProgram sh, World world, float pt) {
+        applyLightUniforms(sh, world, pt);
+        PhotonLightColors.bind(3);
+        sh.setUniform1i("u_PhColors", 3);
+        PhotonLightColors.bindCloudShadow(7);
+        sh.setUniform1i("u_CloudShadow", 7);
+        sh.setUniform3f("u_CloudShadowDir",
+                ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());
     }
 
     private static void applyLightUniforms(ShaderProgram sh, World world, float pt) {
@@ -244,6 +341,29 @@ public final class LodRenderer {
         return t * t * (3.0F - 2.0F * t);
     }
 
+    /** O ruido do Photon repete a cada 5 blocos (uv = mundo * 0.2): so o resto da camera importa. */
+    private static float mod5(double v) {
+        return (float) (v - 5.0 * Math.floor(v / 5.0));
+    }
+
+    private static final RealChunkMask.Coverage COVERAGE = new RealChunkMask.Coverage() {
+        @Override
+        public boolean covers(int cx, int cz) {
+            return LodSectors.hasMesh(cx >> 2, cz >> 2);
+        }
+    };
+
+    /** Setor inteiro bem dentro do terreno real (o shader descartaria tudo). */
+    private static boolean fullyReal(LodSectors.SectorGpu sec) {
+        int cx0 = sec.sectorX << 2, cz0 = sec.sectorZ << 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                if (!RealChunkMask.isDeep(cx0 + dx, cz0 + dz)) return false;
+            }
+        }
+        return true;
+    }
+
     private static void drawList(ShaderProgram sh, LodSectors.SectorGpu[] list, int count,
             double camX, double camY, double camZ) {
         for (int i = 0; i < count; i++) {
@@ -252,8 +372,10 @@ public final class LodRenderer {
             float offY = (float) (-camY);
             float offZ = (float) ((double) (sec.sectorZ << 6) - camZ);
             sh.setUniform3f("u_RegionOffset", offX, offY, offZ);
+            int n = drawOpaqueOnly ? sec.waterStart : sec.vertexCount;
+            if (n <= 0) continue;
             GL30.glBindVertexArray(sec.vaoId);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, sec.vertexCount);
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, n);
         }
     }
 

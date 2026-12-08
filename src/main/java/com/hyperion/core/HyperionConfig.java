@@ -29,6 +29,12 @@ public final class HyperionConfig {
     public static int shadowDistance = 56;
     public static int shadowResolution = 1024;
     public static int meshingThreads = 2;
+    public static boolean enableVolumetricLight = true;
+    public static boolean enableSkyExtras = true;
+    public static boolean enableDof = false;
+    public static int dofStrength = 4;
+    public static boolean enableMotionBlur = false;
+    public static int motionBlurStrength = 50;
 
     public static boolean enableLodRenderer = true;
     public static int lodDistanceChunks = 64;
@@ -74,6 +80,12 @@ public final class HyperionConfig {
         shadowDistance = getInt(props, "render.shadowDistance", shadowDistance, 24, 128);
         shadowResolution = getInt(props, "render.shadowResolution", shadowResolution, 512, 2048);
         meshingThreads = getInt(props, "render.meshingThreads", meshingThreads, 1, 8);
+        enableVolumetricLight = getBool(props, "shader.volumetricLight", enableVolumetricLight);
+        enableSkyExtras = getBool(props, "shader.skyExtras", enableSkyExtras);
+        enableDof = getBool(props, "shader.dof", enableDof);
+        dofStrength = getInt(props, "shader.dofStrength", dofStrength, 1, 10);
+        enableMotionBlur = getBool(props, "shader.motionBlur", enableMotionBlur);
+        motionBlurStrength = getInt(props, "shader.motionBlurStrength", motionBlurStrength, 10, 100);
 
         enableLodRenderer = getBool(props, "lod.enabled", enableLodRenderer);
         lodDistanceChunks = getInt(props, "lod.distanceChunks", lodDistanceChunks, 16, 256);
@@ -105,6 +117,12 @@ public final class HyperionConfig {
         props.setProperty("render.shadowDistance", String.valueOf(shadowDistance));
         props.setProperty("render.shadowResolution", String.valueOf(shadowResolution));
         props.setProperty("render.meshingThreads", String.valueOf(meshingThreads));
+        props.setProperty("shader.volumetricLight", String.valueOf(enableVolumetricLight));
+        props.setProperty("shader.skyExtras", String.valueOf(enableSkyExtras));
+        props.setProperty("shader.dof", String.valueOf(enableDof));
+        props.setProperty("shader.dofStrength", String.valueOf(dofStrength));
+        props.setProperty("shader.motionBlur", String.valueOf(enableMotionBlur));
+        props.setProperty("shader.motionBlurStrength", String.valueOf(motionBlurStrength));
 
         props.setProperty("lod.enabled", String.valueOf(enableLodRenderer));
         props.setProperty("lod.distanceChunks", String.valueOf(lodDistanceChunks));

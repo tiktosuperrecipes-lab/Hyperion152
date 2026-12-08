@@ -48,6 +48,7 @@ public class HyperionModContainer extends DummyModContainer {
         TickRegistry.registerTickHandler(handler, Side.SERVER);
         if (FMLCommonHandler.instance().getSide() == Side.CLIENT) {
             TickRegistry.registerTickHandler(handler, Side.CLIENT);
+            Zoom.register();
         }
     }
 

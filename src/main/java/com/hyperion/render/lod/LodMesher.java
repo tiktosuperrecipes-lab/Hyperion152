@@ -2,132 +2,178 @@ package com.hyperion.render.lod;
 
 import java.util.Arrays;
 
+/**
+ * Malha de um setor LOD. Cada celula ({@link LodCells}) tem um intervalo de chao e, em florestas, uma copa
+ * flutuante; as laterais sao o que sobra de cada intervalo depois de subtrair os intervalos do vizinho.
+ */
 public final class LodMesher {
 
     public static final int INTS_PER_VERTEX = 4;
 
+    /** Classes de material no nibble alto do alpha (decodificadas em lod_sh.frag / lod.frag). */
+    static final int MAT_GENERIC = 0, MAT_LEAVES = 1, MAT_WATER = 2;
+
+    /** O topo do chao vizinho entra um pouco na lateral para nao abrir fresta (agua fica a 0.85). */
+    private static final float SKIRT_OVERLAP = 0.2F;
+    /** Lateral sem vizinho conhecido desce no maximo isso. */
+    private static final float OPEN_SKIRT = 12.0F;
+    private static final float NO_FLOOR = -1.0e9F;
+
+    private static final int[] DIR_X = { 0, 0, -1, 1 };
+    private static final int[] DIR_Z = { -1, 1, 0, 0 };
+
     private LodMesher() {
     }
 
-    public static int[] buildSector(int sectorX, int sectorZ, LodColumnData[] chunks4x4, int step) {
-        if (chunks4x4 == null) {
-            return null;
+    /** Alpha do vertice = (material << 4) | luz do ceu (empacotado so depois do downsample). */
+    static int pack(int mat, int sky) {
+        if (sky < 0) sky = 0;
+        if (sky > 15) sky = 15;
+        return (mat << 4) | sky;
+    }
+
+    /** Vertices do setor: opacos em [0, waterStart) e superficies de agua em [waterStart, fim). */
+    static final class Mesh {
+        final int[] verts;
+        final int waterStart;
+
+        Mesh(int[] verts, int waterStart) {
+            this.verts = verts;
+            this.waterStart = waterStart;
         }
+    }
+
+    /** chunks6x6: o setor 4x4 em [1..4] e o anel de chunks vizinhos (podem ser null). */
+    static Mesh buildSector(int sectorX, int sectorZ, LodColumnData[] chunks6x6, int step) {
+        if (chunks6x6 == null) return null;
         if (step < 1) step = 1;
         if (step > 16) step = 16;
 
-        int gridSize = 64 / step;
-        int[] heights = new int[gridSize * gridSize];
-        int[] colors = new int[gridSize * gridSize];
-        byte[] types = new byte[gridSize * gridSize];
-        byte[] lights = new byte[gridSize * gridSize];
-        int[] sample = new int[4];
-
+        LodCells cells = new LodCells(step);
+        int n = cells.n;
         boolean any = false;
-        for (int gz = 0; gz < gridSize; gz++) {
-            int bz = gz * step;
-            int czLocal = bz >> 4;
-            int lz = bz & 15;
-            for (int gx = 0; gx < gridSize; gx++) {
-                int bx = gx * step;
-                int cxLocal = bx >> 4;
-                int lx = bx & 15;
+        for (int gz = -1; gz <= n; gz++) {
+            for (int gx = -1; gx <= n; gx++) {
+                boolean bx = gx < 0 || gx >= n, bz = gz < 0 || gz >= n;
+                if (bx && bz) continue; // cantos nao sao vizinhos de ninguem
+                cells.sample(chunks6x6, gx, gz, bx || bz);
+                if (!bx && !bz && cells.type[cells.index(gx, gz)] != LodColumnData.TYPE_EMPTY) any = true;
+            }
+        }
+        if (!any) return null;
 
-                LodColumnData col = chunks4x4[(czLocal << 2) | cxLocal];
-                int gIdx = gz * gridSize + gx;
-                if (col == null) {
-                    heights[gIdx] = -1;
-                    types[gIdx] = LodColumnData.TYPE_EMPTY;
-                    continue;
+        IntList out = new IntList(4096);
+        IntList water = new IntList(1024);
+        float[] pieces = new float[6];
+        for (int gz = 0; gz < n; gz++) {
+            float z0 = gz * step, z1 = z0 + step;
+            for (int gx = 0; gx < n; gx++) {
+                int ci = cells.index(gx, gz);
+                if (cells.type[ci] == LodColumnData.TYPE_EMPTY) continue;
+                float x0 = gx * step, x1 = x0 + step;
+
+                if (cells.has0[ci] && cells.top0Face[ci]) {
+                    emitTop(out, x0, x1, z0, z1, cells.hi0[ci], cells.top0Col[ci], cells.a0[ci]);
                 }
-                col.sampleDownsampled(lx, lz, step, sample);
-                heights[gIdx] = sample[0];
-                colors[gIdx] = sample[1];
-                types[gIdx] = (byte) sample[2];
-                lights[gIdx] = (byte) sample[3];
-                if (sample[2] != LodColumnData.TYPE_EMPTY && sample[0] >= 0) {
-                    any = true;
+                float wTop = cells.wTop[ci];
+                if (wTop > 0.0F) emitTop(water, x0, x1, z0, z1, wTop, cells.wCol[ci], cells.wA[ci]);
+                if (cells.has1[ci]) {
+                    emitTop(out, x0, x1, z0, z1, cells.hi1[ci], cells.top1Col[ci], cells.a1[ci]);
+                    if (cells.bottom1Face[ci]) {
+                        emitBottom(out, x0, x1, z0, z1, cells.lo1[ci], cells.side1Col[ci], cells.a1[ci]);
+                    }
+                    if (cells.hasTrunk[ci] && cells.bottom1Face[ci] && cells.has0[ci] && step <= 8) {
+                        // Tronco de 1 bloco na posicao real (a celula reduzida perderia a coluna do tronco).
+                        float tx = x0 + (cells.trunkOff[ci] & 0xFF), tz = z0 + (cells.trunkOff[ci] >> 8);
+                        for (int d = 0; d < 4; d++) {
+                            emitSide(out, d, tx, tx + 1.0F, tz, tz + 1.0F, cells.hi0[ci], cells.lo1[ci],
+                                    cells.trunkCol[ci], cells.a0[ci]);
+                        }
+                    }
+                }
+
+                for (int d = 0; d < 4; d++) {
+                    int ni = cells.index(gx + DIR_X[d], gz + DIR_Z[d]);
+                    if (wTop > 0.0F) {
+                        // Lateral do volume de agua (cascata/borda): opaca, so onde o vizinho nao cobre.
+                        int c = subtract(cells.has0[ci] ? cells.hi0[ci] : NO_FLOOR, wTop, cells, ni, pieces, true);
+                        for (int k = 0; k < c; k += 2) {
+                            emitSide(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1], cells.wCol[ci], cells.wA[ci]);
+                        }
+                    }
+                    if (cells.has0[ci]) {
+                        int c = subtract(NO_FLOOR, cells.hi0[ci], cells, ni, pieces, false);
+                        for (int k = 0; k < c; k += 2) {
+                            emitSide(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
+                                    cells.side0Col[ci], cells.a0[ci]);
+                        }
+                    }
+                    if (cells.has1[ci]) {
+                        int c = subtract(cells.lo1[ci], cells.hi1[ci], cells, ni, pieces, false);
+                        for (int k = 0; k < c; k += 2) {
+                            emitSide(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
+                                    cells.side1Col[ci], cells.a1[ci]);
+                        }
+                    }
                 }
             }
         }
-
-        if (!any) {
-            return null;
-        }
-
-        IntList out = new IntList(2048);
-        for (int gz = 0; gz < gridSize; gz++) {
-            float z0 = gz * step;
-            float z1 = z0 + step;
-            for (int gx = 0; gx < gridSize; gx++) {
-                int gIdx = gz * gridSize + gx;
-                if (types[gIdx] == LodColumnData.TYPE_EMPTY || heights[gIdx] < 0) {
-                    continue;
-                }
-                float x0 = gx * step;
-                float x1 = x0 + step;
-                float topY = heights[gIdx] + (types[gIdx] == LodColumnData.TYPE_WATER ? 0.85F : 1.0F);
-                int alpha = 255;
-
-                float lightScale = 0.72F + 0.28F * ((lights[gIdx] & 15) / 15.0F);
-                int baseRgb = colors[gIdx];
-
-                emitQuad(out,
-                        x0, topY, z0,
-                        x0, topY, z1,
-                        x1, topY, z1,
-                        x1, topY, z0,
-                        shadeRgb(baseRgb, lightScale), alpha);
-
-                emitSkirtIfNeeded(out, gx, gz, gridSize, heights, types, x0, x1, z0, z1, topY, baseRgb, lightScale, alpha);
-            }
-        }
-
-        return out.size > 0 ? out.toArray() : null;
+        if (out.size + water.size == 0) return null;
+        int[] verts = Arrays.copyOf(out.data, out.size + water.size);
+        System.arraycopy(water.data, 0, verts, out.size, water.size);
+        return new Mesh(verts, out.size / INTS_PER_VERTEX);
     }
 
-    private static void emitSkirtIfNeeded(IntList out, int gx, int gz, int gridSize,
-            int[] heights, byte[] types,
-            float x0, float x1, float z0, float z1, float topY,
-            int baseRgb, float lightScale, int alpha) {
-
-        int gIdx = gz * gridSize + gx;
-        int h = heights[gIdx];
-
-        // -Z (CCW olhando de -Z)
-        int nH = (gz > 0 && types[(gz - 1) * gridSize + gx] != LodColumnData.TYPE_EMPTY)
-                ? heights[(gz - 1) * gridSize + gx] : Math.max(0, h - 12);
-        if (nH < h) {
-            float bot = nH + 0.8F;
-            emitQuad(out, x1, bot, z0, x0, bot, z0, x0, topY, z0, x1, topY, z0,
-                    shadeRgb(baseRgb, lightScale * 0.86F), alpha);
+    /**
+     * [a,b] menos os intervalos do vizinho ni; grava pares (baixo, cima) em pieces e devolve o total de floats.
+     * withWater: a agua do vizinho tambem cobre (so para laterais de agua; terreno ao lado da agua desce ate o fundo).
+     */
+    private static int subtract(float a, float b, LodCells cells, int ni, float[] pieces, boolean withWater) {
+        float cur = a;
+        int c = 0;
+        boolean known = cells.type[ni] != LodColumnData.TYPE_EMPTY;
+        if (known) {
+            float nTop = cells.has0[ni] ? cells.hi0[ni] : NO_FLOOR;
+            if (withWater && cells.wTop[ni] > nTop) nTop = cells.wTop[ni];
+            if (nTop > NO_FLOOR) cur = Math.max(cur, nTop >= b ? nTop : nTop - SKIRT_OVERLAP);
         }
-
-        // +Z (CCW olhando de +Z)
-        nH = (gz + 1 < gridSize && types[(gz + 1) * gridSize + gx] != LodColumnData.TYPE_EMPTY)
-                ? heights[(gz + 1) * gridSize + gx] : Math.max(0, h - 12);
-        if (nH < h) {
-            float bot = nH + 0.8F;
-            emitQuad(out, x0, bot, z1, x1, bot, z1, x1, topY, z1, x0, topY, z1,
-                    shadeRgb(baseRgb, lightScale * 0.86F), alpha);
+        if (cur < b && known && cells.has1[ni]) {
+            float lo = cells.lo1[ni], hi = cells.hi1[ni];
+            if (hi > cur && lo < b) {
+                if (lo > cur) {
+                    pieces[c++] = cur;
+                    pieces[c++] = Math.min(lo, b);
+                }
+                cur = Math.max(cur, hi);
+            }
         }
-
-        // -X (CCW olhando de -X)
-        nH = (gx > 0 && types[gz * gridSize + (gx - 1)] != LodColumnData.TYPE_EMPTY)
-                ? heights[gz * gridSize + (gx - 1)] : Math.max(0, h - 12);
-        if (nH < h) {
-            float bot = nH + 0.8F;
-            emitQuad(out, x0, bot, z0, x0, bot, z1, x0, topY, z1, x0, topY, z0,
-                    shadeRgb(baseRgb, lightScale * 0.74F), alpha);
+        if (cur < b) {
+            pieces[c++] = cur;
+            pieces[c++] = b;
         }
+        for (int k = 0; k < c; k += 2) {
+            if (pieces[k] <= NO_FLOOR) pieces[k] = Math.max(0.0F, pieces[k + 1] - OPEN_SKIRT);
+        }
+        return c;
+    }
 
-        // +X (CCW olhando de +X)
-        nH = (gx + 1 < gridSize && types[gz * gridSize + (gx + 1)] != LodColumnData.TYPE_EMPTY)
-                ? heights[gz * gridSize + (gx + 1)] : Math.max(0, h - 12);
-        if (nH < h) {
-            float bot = nH + 0.8F;
-            emitQuad(out, x1, bot, z1, x1, bot, z0, x1, topY, z0, x1, topY, z1,
-                    shadeRgb(baseRgb, lightScale * 0.74F), alpha);
+    private static void emitTop(IntList out, float x0, float x1, float z0, float z1, float y, int rgb, int alpha) {
+        emitQuad(out, x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0, rgb, alpha);
+    }
+
+    private static void emitBottom(IntList out, float x0, float x1, float z0, float z1, float y, int rgb, int alpha) {
+        emitQuad(out, x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1, rgb, alpha);
+    }
+
+    /** d: 0 = -Z, 1 = +Z, 2 = -X, 3 = +X (CCW visto de fora). */
+    private static void emitSide(IntList out, int d, float x0, float x1, float z0, float z1,
+            float bot, float top, int rgb, int alpha) {
+        if (top - bot < 0.01F) return;
+        switch (d) {
+            case 0: emitQuad(out, x1, bot, z0, x0, bot, z0, x0, top, z0, x1, top, z0, rgb, alpha); break;
+            case 1: emitQuad(out, x0, bot, z1, x1, bot, z1, x1, top, z1, x0, top, z1, rgb, alpha); break;
+            case 2: emitQuad(out, x0, bot, z0, x0, bot, z1, x0, top, z1, x0, top, z0, rgb, alpha); break;
+            default: emitQuad(out, x1, bot, z1, x1, bot, z0, x1, top, z0, x1, top, z1, rgb, alpha); break;
         }
     }
 
@@ -158,20 +204,6 @@ public final class LodMesher {
         d[idx + 3] = abgr;
     }
 
-    private static int shadeRgb(int rgb, float f) {
-        int r = clampByte(((rgb >> 16) & 0xFF) * f);
-        int g = clampByte(((rgb >> 8) & 0xFF) * f);
-        int b = clampByte((rgb & 0xFF) * f);
-        return (r << 16) | (g << 8) | b;
-    }
-
-    private static int clampByte(float v) {
-        int i = (int) (v + 0.5F);
-        if (i < 0) return 0;
-        if (i > 255) return 255;
-        return i;
-    }
-
     private static final class IntList {
         int[] data;
         int size = 0;
@@ -190,8 +222,5 @@ public final class LodMesher {
             return start;
         }
 
-        int[] toArray() {
-            return Arrays.copyOf(data, size);
-        }
     }
 }
