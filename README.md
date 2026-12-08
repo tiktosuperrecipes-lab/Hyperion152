@@ -64,4 +64,8 @@ O jar sai em `build/libs/`.
 
 ## Licença
 
-MIT. Veja [LICENSE](LICENSE).
+O código do Hyperion152 é MIT. Veja [LICENSE](LICENSE).
+
+### Créditos: Photon Shaders
+
+Os shaders e os dados em `src/main/resources/hyperion/photon/` e os arquivos `ph_*.glsl` são portados do [Photon Shaders](https://github.com/sixthsurge/photon), de Benjamin Stott ("SixthSurge") e contribuidores. Essas partes seguem a [Photon Shaders License](src/main/resources/hyperion/photon/LICENSE.txt), não o MIT. Em resumo: não podem ser redistribuídas em plataformas que paguem o criador (como Modrinth e CurseForge) nem vendidas sem permissão escrita do autor.
