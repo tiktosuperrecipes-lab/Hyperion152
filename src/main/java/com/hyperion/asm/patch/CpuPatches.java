@@ -26,10 +26,6 @@ public final class CpuPatches {
     }
 
     public static byte[] transform(String rawName, String transformedName, byte[] bytes) {
-        if (ObfMappings.isClass(rawName, transformedName, "kx", "net.minecraft.util.MathHelper")
-                && HyperionConfig.enableFastMath) {
-            return patchMathHelper(bytes);
-        }
         if (ObfMappings.isClass(rawName, transformedName, "ng", "net.minecraft.entity.EntityLiving")
                 && HyperionConfig.enableEntityActivation) {
             return patchEntityLiving(bytes);
@@ -42,24 +38,6 @@ public final class CpuPatches {
             return patchWorld(bytes);
         }
         return bytes;
-    }
-
-    private static byte[] patchMathHelper(byte[] bytes) {
-        ClassNode cn = AsmUtils.readClass(bytes);
-        boolean modified = false;
-
-        MethodNode sin = AsmUtils.findMethod(cn, "a", "func_76126_a", "sin", "(F)F", "(F)F");
-        if (sin != null) {
-            AsmUtils.replaceWithStaticDelegate(sin, "com/hyperion/opt/cpu/FastMath", "sin", "(F)F");
-            modified = true;
-        }
-        MethodNode cos = AsmUtils.findMethod(cn, "b", "func_76134_b", "cos", "(F)F", "(F)F");
-        if (cos != null) {
-            AsmUtils.replaceWithStaticDelegate(cos, "com/hyperion/opt/cpu/FastMath", "cos", "(F)F");
-            modified = true;
-        }
-
-        return modified ? AsmUtils.writeClass(cn, false) : bytes;
     }
 
     private static byte[] patchEntityLiving(byte[] bytes) {
@@ -158,7 +136,32 @@ public final class CpuPatches {
             modified = true;
         }
 
+        if (HyperionConfig.enableFastEntityLists) {
+            MethodNode updateEntities = AsmUtils.findMethod(cn, "h", "func_72939_s", "updateEntities", "()V", "()V");
+            if (updateEntities != null && redirectRemoveAll(updateEntities)) {
+                modified = true;
+            }
+        }
+
         return modified ? AsmUtils.writeClass(cn, false) : bytes;
+    }
+
+    /** List.removeAll(Collection) -> ListOps.removeAll(List, Collection): mesma pilha, O(n) em vez de O(n*m). */
+    private static boolean redirectRemoveAll(MethodNode mn) {
+        boolean changed = false;
+        for (AbstractInsnNode insn = mn.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEINTERFACE) continue;
+            MethodInsnNode m = (MethodInsnNode) insn;
+            if ("java/util/List".equals(m.owner) && "removeAll".equals(m.name)
+                    && "(Ljava/util/Collection;)Z".equals(m.desc)) {
+                MethodInsnNode repl = new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hyperion/opt/cpu/ListOps",
+                        "removeAll", "(Ljava/util/List;Ljava/util/Collection;)Z");
+                mn.instructions.set(m, repl);
+                insn = repl;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     public static boolean hookCanAttemptPath(PathNavigate nav, double x, double y, double z) {

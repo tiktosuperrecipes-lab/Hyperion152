@@ -24,6 +24,7 @@ uniform int u_ShadowValid;
 uniform sampler2D u_TransData;  // G-buffer translucido (PostWater): w = tipo + luz
 uniform sampler2D u_TransDepth;
 uniform int u_HasTrans;
+uniform sampler2D u_FbCovTex;   // cobertura (a^2) dos translucidos fallback de mod, rgb linear pre-multiplicado na cena
 
 in vec2 v_Uv;
 flat in vec3 v_SunColor;
@@ -235,9 +236,15 @@ void main() {
 
         if (isSky) {
             // Chuva/particulas sem profundidade sobre o ceu: rgb pre-multiplicado, alpha = a^2.
-            float cov = sqrt(clamp01(sceneSample.a));
-            vec3 overlay = cov > 0.004 ? linearize(sceneSample.rgb / cov) * cov : vec3(0.0);
-            color = sky * (1.0 - cov) + overlay;
+            float fbCov = sqrt(clamp01(texture(u_FbCovTex, v_Uv).r));
+            if (fbCov > 0.004) {
+                // Bloco translucido de mod (fallback) sobre o ceu: ja em HDR linear, so compoe sobre o ceu.
+                color = sky * (1.0 - fbCov) + sceneSample.rgb;
+            } else {
+                float cov = sqrt(clamp01(sceneSample.a));
+                vec3 overlay = cov > 0.004 ? linearize(sceneSample.rgb / cov) * cov : vec3(0.0);
+                color = sky * (1.0 - cov) + overlay;
+            }
         } else {
             if (u_Debug != 5) {
                 vec4 clouds = sampleClouds(false);

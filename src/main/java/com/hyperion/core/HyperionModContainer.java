@@ -25,7 +25,7 @@ public class HyperionModContainer extends DummyModContainer {
         ModMetadata meta = getMetadata();
         meta.modId = "hyperion152";
         meta.name = "Hyperion 1.5.2";
-        meta.version = "1.0.0";
+        meta.version = "1.1.0";
         meta.authorList = Arrays.asList("Hyperion");
         meta.description = "OpenGL 3.3+, otimizacoes CPU/IA, Chunk IO assincrono e LODs para MC 1.5.2.";
     }

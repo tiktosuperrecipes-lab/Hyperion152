@@ -42,6 +42,7 @@ public final class GuiOptionWidgets {
         private final int maxVal;
         private final int step;
         private int value;
+        private String zeroText;
         public boolean dragging = false;
 
         public IntSliderButton(int id, int x, int y, int width, int height,
@@ -58,6 +59,13 @@ public final class GuiOptionWidgets {
 
         public int getValue() {
             return value;
+        }
+
+        /** Texto mostrado quando o valor e 0 (ex.: "Auto"). */
+        public IntSliderButton withZeroText(String text) {
+            this.zeroText = text;
+            refreshText();
+            return this;
         }
 
         @Override
@@ -112,7 +120,7 @@ public final class GuiOptionWidgets {
         }
 
         private void refreshText() {
-            this.displayString = label + ": \u00a7e" + value + suffix;
+            this.displayString = label + ": \u00a7e" + (value == 0 && zeroText != null ? zeroText : value + suffix);
         }
     }
 }

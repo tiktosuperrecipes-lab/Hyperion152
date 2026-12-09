@@ -1,9 +1,14 @@
 package com.hyperion.render.gl;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import net.minecraft.block.Block;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.NibbleArray;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -27,6 +32,8 @@ public final class BlockLightVolume {
     private static boolean valid = false;
     private static int originX, originY, originZ;          // volume enviado a GPU
     private static long lastSubmitNs = 0L;
+    private static long maxSnapshotNs = 0L;
+    private static ExecutorService workerPool;
     private static int lastCenterX = Integer.MIN_VALUE, lastCenterY, lastCenterZ;
 
     // Trabalho em andamento (snapshot -> resultado).
@@ -77,28 +84,77 @@ public final class BlockLightVolume {
         lastCenterX = cx; lastCenterY = cy; lastCenterZ = cz; lastSubmitNs = now;
 
         jobX = cx - SIZE / 2 - PAD; jobY = cy - SIZE / 2 - PAD; jobZ = cz - SIZE / 2 - PAD;
+        long snapStart = System.nanoTime();
         snapshot(world);
+        maxSnapshotNs = Math.max(maxSnapshotNs, System.nanoTime() - snapStart);
         busy = true;
-        Thread t = new Thread(new Runnable() {
-            public void run() {
-                try { propagate(); } finally { busy = false; }
-            }
-        }, "Hyperion-BlockLight");
-        t.setDaemon(true);
-        t.setPriority(Thread.MIN_PRIORITY);
-        t.start();
+        worker().execute(PROPAGATE_JOB);
     }
 
+    private static final Runnable PROPAGATE_JOB = new Runnable() {
+        public void run() {
+            try { propagate(); } finally { busy = false; }
+        }
+    };
+
+    /** Um unico worker daemon reaproveitado (antes: uma Thread nova por job). */
+    private static ExecutorService worker() {
+        if (workerPool == null) {
+            workerPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "Hyperion-BlockLight");
+                    t.setDaemon(true);
+                    t.setPriority(Thread.MIN_PRIORITY);
+                    return t;
+                }
+            });
+        }
+        return workerPool;
+    }
+
+    /** ms do ultimo snapshot (thread principal), para o PerfMax. */
+    public static double consumeSnapshotMs() {
+        double ms = maxSnapshotNs / 1000000.0D;
+        maxSnapshotNs = 0L;
+        return ms;
+    }
+
+    // Mesma ordem (x, z, y) e mesmo resultado de Chunk.getBlockID, lendo os arrays da secao direto.
     private static void snapshot(World world) {
         emitCount = 0;
+        int lastCx = Integer.MIN_VALUE, lastCz = Integer.MIN_VALUE;
+        Chunk ch = null;
         for (int x = 0; x < G; x++) {
             int wx = jobX + x;
             for (int z = 0; z < G; z++) {
                 int wz = jobZ + z;
-                Chunk ch = world.blockExists(wx, 64, wz) ? world.getChunkFromBlockCoords(wx, wz) : null;
+                int ccx = wx >> 4, ccz = wz >> 4;
+                if (ccx != lastCx || ccz != lastCz) {
+                    lastCx = ccx; lastCz = ccz;
+                    ch = world.blockExists(wx, 64, wz) ? world.getChunkFromBlockCoords(wx, wz) : null;
+                }
+                ExtendedBlockStorage[] storages = ch != null ? ch.getBlockStorageArray() : null;
+                int colIdx = ((wz & 15) << 4) | (wx & 15);
+                int lastSec = Integer.MIN_VALUE;
+                byte[] lsb = null, msb = null;
                 for (int y = 0; y < G; y++) {
                     int wy = jobY + y, idx = (y * G + z) * G + x;
-                    int id = (ch != null && wy >= 0 && wy < 256) ? ch.getBlockID(wx & 15, wy, wz & 15) : 0;
+                    int id = 0;
+                    if (storages != null && wy >= 0 && wy < 256) {
+                        int sec = wy >> 4;
+                        if (sec != lastSec) {
+                            lastSec = sec;
+                            ExtendedBlockStorage ebs = sec < storages.length ? storages[sec] : null;
+                            lsb = ebs != null ? ebs.getBlockLSBArray() : null;
+                            NibbleArray m = ebs != null ? ebs.getBlockMSBArray() : null;
+                            msb = m != null ? m.data : null;
+                        }
+                        if (lsb != null) {
+                            int li = ((wy & 15) << 8) | colIdx;
+                            id = lsb[li] & 255;
+                            if (msb != null) id |= ((msb[li >> 1] >> ((li & 1) << 2)) & 15) << 8;
+                        }
+                    }
                     if (id <= 0 || id >= Block.blocksList.length || Block.blocksList[id] == null) {
                         OPACITY[idx] = 1;
                         continue;

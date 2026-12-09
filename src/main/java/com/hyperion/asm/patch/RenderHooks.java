@@ -12,6 +12,7 @@ import com.hyperion.render.gl.AnimatedTexTracker;
 import com.hyperion.render.gl.GlCapabilities;
 import com.hyperion.render.gl.PhotonAtmosphere;
 import com.hyperion.render.gl.EntityShading;
+import com.hyperion.render.gl.FrameState;
 import com.hyperion.render.gl.PostProcessRenderer;
 import com.hyperion.render.gl.TerrainRenderer;
 import com.hyperion.render.gl.VisibilityCuller;
@@ -81,6 +82,10 @@ public final class RenderHooks {
         PostProcessRenderer.endWorldRender(partialTicks);
     }
 
+    public static boolean hookSkipGlErrorCheck(Object mc) {
+        return !HyperionConfig.debugGlErrors;
+    }
+
     public static boolean hookShouldHideVanillaClouds() {
         return HyperionConfig.enableGlRenderer && HyperionConfig.enableShaders && PostProcessRenderer.isReady();
     }
@@ -105,6 +110,7 @@ public final class RenderHooks {
     public static int hookSortAndRender(EntityLiving viewer, int pass, double partialTicks) {
         GlCapabilities.init();
         if (pass == 0) {
+            FrameState.beginFrame();
             PhotonAtmosphere.clearSceneColor();
         }
         if (pass == 0 && HyperionConfig.enableLodRenderer) {

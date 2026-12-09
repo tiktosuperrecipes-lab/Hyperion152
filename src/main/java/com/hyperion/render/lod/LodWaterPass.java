@@ -1,6 +1,7 @@
 package com.hyperion.render.lod;
 
 import java.nio.FloatBuffer;
+import com.hyperion.core.HyperionConfig;
 import com.hyperion.render.gl.GlCapabilities;
 import com.hyperion.render.gl.PhotonAtmosphere;
 import com.hyperion.render.gl.PostProcessRenderer;
@@ -76,8 +77,11 @@ final class LodWaterPass {
         GL30.glBindVertexArray(0);
         GL20.glUseProgram(0);
         RealChunkMask.unbind(LodRenderer.MASK_UNIT);
-        int err = GL11.glGetError();
-        status = "water: sectors=" + drawnSectors + " verts=" + drawnVerts + " glErr=" + err;
+        if (HyperionConfig.debugGlErrors) {
+            status = "water: sectors=" + drawnSectors + " verts=" + drawnVerts + " glErr=" + GL11.glGetError();
+        } else {
+            status = "water: ok";
+        }
         PostProcessRenderer.endLodWaterPass(SCENE_COLOR_UNIT, SCENE_DEPTH_UNIT);
     }
 

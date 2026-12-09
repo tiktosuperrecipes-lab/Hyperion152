@@ -25,7 +25,7 @@ public class CommandHyperion extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/hyperion [stats|scanfb|toggle <cpu|fastmath|ai|chunk|gl|lod>|debug]";
+        return "/hyperion [stats|scanfb|toggle <cpu|ai|chunk|gl|lod>|debug]";
     }
 
     @Override
@@ -139,9 +139,6 @@ public class CommandHyperion extends CommandBase {
         if ("cpu".equals(key)) {
             HyperionConfig.enableCpuOpts = !HyperionConfig.enableCpuOpts;
             val = HyperionConfig.enableCpuOpts;
-        } else if ("fastmath".equals(key)) {
-            HyperionConfig.enableFastMath = !HyperionConfig.enableFastMath;
-            val = HyperionConfig.enableFastMath;
         } else if ("ai".equals(key)) {
             HyperionConfig.enableEntityActivation = !HyperionConfig.enableEntityActivation;
             val = HyperionConfig.enableEntityActivation;

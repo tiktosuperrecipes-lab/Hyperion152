@@ -3,6 +3,7 @@ package com.hyperion.render.gl;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import com.hyperion.core.HyperionConfig;
+import com.hyperion.util.LongHashSet;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -54,8 +55,9 @@ public final class RealChunkMask {
         version = TerrainWork.builtVersion; covVersion = coverageVersion;
 
         boolean[] real = new boolean[SIZE * SIZE];
-        for (Long key : TerrainWork.builtSubchunks()) {
-            long k = key.longValue();
+        LongHashSet built = TerrainWork.builtSubchunks();
+        for (int slot = built.nextSlot(0); slot >= 0; slot = built.nextSlot(slot + 1)) {
+            long k = built.keyAt(slot);
             int cx = TerrainWork.unpackCx(k), cz = TerrainWork.unpackCz(k);
             int mx = cx - camCx + HALF, mz = cz - camCz + HALF;
             if (mx < 0 || mz < 0 || mx >= SIZE || mz >= SIZE) continue;

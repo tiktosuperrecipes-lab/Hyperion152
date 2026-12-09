@@ -20,6 +20,8 @@ public class ShaderProgram {
 
     private final int programId;
     private final Map<String, Integer> uniformCache = new HashMap<String, Integer>();
+    private String lastName;
+    private int lastLoc = -1;
     private boolean valid;
 
     public ShaderProgram(String vertResourcePath, String fragResourcePath) {
@@ -80,12 +82,20 @@ public class ShaderProgram {
     }
 
     public int getUniformLocation(String name) {
-        Integer cached = uniformCache.get(name);
-        if (cached != null) {
-            return cached.intValue();
+        // Literais sao internadas: o mesmo uniform repetido por regiao (u_RegionOffset) nao passa pelo HashMap.
+        if (name == lastName) {
+            return lastLoc;
         }
-        int loc = GL20.glGetUniformLocation(programId, name);
-        uniformCache.put(name, Integer.valueOf(loc));
+        Integer cached = uniformCache.get(name);
+        int loc;
+        if (cached != null) {
+            loc = cached.intValue();
+        } else {
+            loc = GL20.glGetUniformLocation(programId, name);
+            uniformCache.put(name, Integer.valueOf(loc));
+        }
+        lastName = name;
+        lastLoc = loc;
         return loc;
     }
 
@@ -137,6 +147,7 @@ public class ShaderProgram {
             valid = false;
         }
         uniformCache.clear();
+        lastName = null;
     }
 
     private static int compileShader(int type, String source, String label) {

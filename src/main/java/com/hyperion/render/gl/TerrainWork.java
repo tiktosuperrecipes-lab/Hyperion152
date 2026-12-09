@@ -5,10 +5,11 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.hyperion.util.LongDeque;
+import com.hyperion.util.LongHashSet;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
@@ -27,16 +28,20 @@ final class TerrainWork {
     private static final int MAX_REGION_UPLOADS_PER_FRAME = 8;
 
     private static final Map<Long, RegionBuffer> REGIONS = new HashMap<Long, RegionBuffer>();
-    private static final Set<Long> LOADED_CHUNKS = new HashSet<Long>();
-    private static final Set<Long> BUILT_SUBCHUNKS = new HashSet<Long>();
-    private static final Set<Long> INCOMPLETE_SUBCHUNKS = new HashSet<Long>();
+    // Colecoes de long sem boxing: a varredura toca ~radius^2 * 16 chaves a cada 8 quadros.
+    private static final LongHashSet LOADED_CHUNKS = new LongHashSet(2048);
+    private static final LongHashSet BUILT_SUBCHUNKS = new LongHashSet(16384);
+    private static final LongHashSet INCOMPLETE_SUBCHUNKS = new LongHashSet(1024);
     /** Muda sempre que BUILT_SUBCHUNKS muda (RealChunkMask so refaz a mascara nesse caso). */
     static int builtVersion = 0;
-    private static final Set<Long> DIRTY_SET = new HashSet<Long>();
-    private static final LinkedList<Long> NEAR_QUEUE = new LinkedList<Long>();
-    private static final LinkedList<Long> MID_QUEUE = new LinkedList<Long>();
-    private static final LinkedList<Long> FAR_QUEUE = new LinkedList<Long>();
-    private static final LinkedList<Long> DEEP_QUEUE = new LinkedList<Long>();
+    /** Muda quando uma malha e aplicada ou uma regiao e criada/removida (VisibilityCuller reaproveita o BFS). */
+    static int meshVersion = 0;
+    private static int lastEvictRx = Integer.MIN_VALUE, lastEvictRz = Integer.MIN_VALUE, lastEvictDist = -1;
+    private static final LongHashSet DIRTY_SET = new LongHashSet(4096);
+    private static final LongDeque NEAR_QUEUE = new LongDeque(1024);
+    private static final LongDeque MID_QUEUE = new LongDeque(1024);
+    private static final LongDeque FAR_QUEUE = new LongDeque(2048);
+    private static final LongDeque DEEP_QUEUE = new LongDeque(4096);
     private static final List<RegionBuffer> PENDING_UPLOADS = new ArrayList<RegionBuffer>();
     private static final Set<RegionBuffer> PENDING_UPLOAD_SET = new HashSet<RegionBuffer>();
 
@@ -56,6 +61,7 @@ final class TerrainWork {
     static void reset() {
         for (RegionBuffer reg : REGIONS.values()) reg.destroy();
         REGIONS.clear(); LOADED_CHUNKS.clear(); BUILT_SUBCHUNKS.clear(); INCOMPLETE_SUBCHUNKS.clear(); builtVersion++;
+        meshVersion++; lastEvictRx = Integer.MIN_VALUE; lastEvictRz = Integer.MIN_VALUE; lastEvictDist = -1;
         DIRTY_SET.clear(); NEAR_QUEUE.clear(); MID_QUEUE.clear(); FAR_QUEUE.clear(); DEEP_QUEUE.clear();
         PENDING_UPLOADS.clear(); PENDING_UPLOAD_SET.clear();
         lastScanCamCx = Integer.MIN_VALUE; lastScanCamCz = Integer.MIN_VALUE;
@@ -66,6 +72,7 @@ final class TerrainWork {
     static void tick(World world, int camCx, int camCz, double camY, int radius, boolean smoothLighting) {
         workOpsThisFrame = 0;
         lastCamY = camY;
+        MeshBuilder.beginFrame();
         long t0 = System.nanoTime();
         scanVisibleSubchunks(world, camCx, camCz, camY, radius);
         long t1 = System.nanoTime();
@@ -81,7 +88,7 @@ final class TerrainWork {
         return busyThisFrame;
     }
 
-    static Set<Long> builtSubchunks() {
+    static LongHashSet builtSubchunks() {
         return BUILT_SUBCHUNKS;
     }
 
@@ -114,7 +121,7 @@ final class TerrainWork {
 
     static String inspectFallbackAt(int wx, int wy, int wz) {
         int cx = wx >> 4, sy = wy >> 4, cz = wz >> 4;
-        boolean built = BUILT_SUBCHUNKS.contains(Long.valueOf(ChunkMesherPool.packKey(cx, sy, cz)));
+        boolean built = BUILT_SUBCHUNKS.contains(ChunkMesherPool.packKey(cx, sy, cz));
         RegionBuffer reg = REGIONS.get(Long.valueOf(ChunkMesherPool.packKey(cx >> 1, sy >> 1, cz >> 1)));
         if (reg == null) return "built=" + built + ",reg=null";
         int slot = ((sy & 1) << 2) | ((cz & 1) << 1) | (cx & 1);
@@ -135,46 +142,52 @@ final class TerrainWork {
         lastScanCamCx = camCx; lastScanCamCz = camCz; lastRenderDist = radius;
         boolean aboveGround = camY >= 48.0D;
 
+        // Aneis de dentro para fora, na mesma ordem de antes (dx crescente, dz crescente), sem varrer o quadrado inteiro.
         for (int r = 0; r <= radius; r++) {
             for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    int cx = camCx + dx, cz = camCz + dz;
-                    if (!world.blockExists(cx << 4, 64, cz << 4)) continue;
-                    Chunk chunk = world.getChunkFromChunkCoords(cx, cz);
-                    if (chunk == null) continue;
-
-                    boolean newlySeen = LOADED_CHUNKS.add(Long.valueOf(pack2(cx, cz)));
-                    ExtendedBlockStorage[] ebs = chunk.getBlockStorageArray();
-                    for (int sy = 0; sy < 16; sy++) {
-                        if (ebs[sy] != null && !ebs[sy].isEmpty()) {
-                            long key = ChunkMesherPool.packKey(cx, sy, cz);
-                            if (!BUILT_SUBCHUNKS.contains(Long.valueOf(key))) {
-                                enqueueDirty(cx, sy, cz, false, !aboveGround || sy >= 3);
-                            }
-                        }
-                    }
-                    if (newlySeen) {
-                        requeueIncompleteNeighbor(cx - 1, cz, aboveGround);
-                        requeueIncompleteNeighbor(cx + 1, cz, aboveGround);
-                        requeueIncompleteNeighbor(cx, cz - 1, aboveGround);
-                        requeueIncompleteNeighbor(cx, cz + 1, aboveGround);
-                    }
+                if (dx == -r || dx == r || r == 0) {
+                    for (int dz = -r; dz <= r; dz++) scanChunk(world, camCx + dx, camCz + dz, aboveGround);
+                } else {
+                    scanChunk(world, camCx + dx, camCz - r, aboveGround);
+                    scanChunk(world, camCx + dx, camCz + r, aboveGround);
                 }
             }
+        }
+    }
+
+    private static void scanChunk(World world, int cx, int cz, boolean aboveGround) {
+        if (!world.blockExists(cx << 4, 64, cz << 4)) return;
+        Chunk chunk = world.getChunkFromChunkCoords(cx, cz);
+        if (chunk == null) return;
+
+        boolean newlySeen = LOADED_CHUNKS.add(pack2(cx, cz));
+        ExtendedBlockStorage[] ebs = chunk.getBlockStorageArray();
+        for (int sy = 0; sy < 16; sy++) {
+            if (ebs[sy] != null && !ebs[sy].isEmpty()) {
+                long key = ChunkMesherPool.packKey(cx, sy, cz);
+                if (!BUILT_SUBCHUNKS.contains(key)) {
+                    enqueueDirty(cx, sy, cz, false, !aboveGround || sy >= 3);
+                }
+            }
+        }
+        if (newlySeen) {
+            requeueIncompleteNeighbor(cx - 1, cz, aboveGround);
+            requeueIncompleteNeighbor(cx + 1, cz, aboveGround);
+            requeueIncompleteNeighbor(cx, cz - 1, aboveGround);
+            requeueIncompleteNeighbor(cx, cz + 1, aboveGround);
         }
     }
 
     private static void requeueIncompleteNeighbor(int cx, int cz, boolean aboveGround) {
         if (INCOMPLETE_SUBCHUNKS.isEmpty()) return;
         for (int sy = 0; sy < 16; sy++) {
-            Long key = Long.valueOf(ChunkMesherPool.packKey(cx, sy, cz));
+            long key = ChunkMesherPool.packKey(cx, sy, cz);
             if (INCOMPLETE_SUBCHUNKS.remove(key)) enqueueDirty(cx, sy, cz, true, !aboveGround || sy >= 3);
         }
     }
 
     private static void enqueueDirty(int cx, int sy, int cz, boolean isEdit, boolean surfacePriority) {
-        Long key = Long.valueOf(ChunkMesherPool.packKey(cx, sy, cz));
+        long key = ChunkMesherPool.packKey(cx, sy, cz);
         if (!DIRTY_SET.add(key)) return;
         if (!surfacePriority) { DEEP_QUEUE.addLast(key); return; }
         if (isEdit) { NEAR_QUEUE.addFirst(key); return; }
@@ -184,12 +197,16 @@ final class TerrainWork {
         else FAR_QUEUE.addLast(key);
     }
 
-    private static Long pollNextDirty() {
-        if (!NEAR_QUEUE.isEmpty()) return NEAR_QUEUE.removeFirst();
-        if (!MID_QUEUE.isEmpty()) return MID_QUEUE.removeFirst();
-        if (!FAR_QUEUE.isEmpty()) return FAR_QUEUE.removeFirst();
-        if (!DEEP_QUEUE.isEmpty()) return DEEP_QUEUE.removeFirst();
-        return null;
+    private static boolean hasDirty() {
+        return !NEAR_QUEUE.isEmpty() || !MID_QUEUE.isEmpty() || !FAR_QUEUE.isEmpty() || !DEEP_QUEUE.isEmpty();
+    }
+
+    /** Chamar so com hasDirty(). */
+    private static long pollNextDirty() {
+        if (!NEAR_QUEUE.isEmpty()) return NEAR_QUEUE.pollFirst();
+        if (!MID_QUEUE.isEmpty()) return MID_QUEUE.pollFirst();
+        if (!FAR_QUEUE.isEmpty()) return FAR_QUEUE.pollFirst();
+        return DEEP_QUEUE.pollFirst();
     }
 
     private static void processDirtySnapshots(World world, boolean smoothLighting) {
@@ -197,10 +214,10 @@ final class TerrainWork {
         int surfacePending = NEAR_QUEUE.size() + MID_QUEUE.size() + FAR_QUEUE.size();
         long budget = surfacePending > 40 ? SNAPSHOT_BUDGET_BURST_NS : SNAPSHOT_BUDGET_NORMAL_NS;
         int count = 0;
-        Long key;
-        while (count < MAX_SNAPSHOTS_PER_FRAME && (key = pollNextDirty()) != null) {
+        while (count < MAX_SNAPSHOTS_PER_FRAME && hasDirty()) {
+            long key = pollNextDirty();
             DIRTY_SET.remove(key);
-            long k = key.longValue();
+            long k = key;
             int cx = unpackCx(k), cz = unpackCz(k), sy = unpackSy(k);
             if (!world.blockExists(cx << 4, 64, cz << 4)) continue;
             MeshBuilder.SubchunkSnapshot snap = MeshBuilder.captureSnapshot(world, cx, sy, cz);
@@ -224,8 +241,9 @@ final class TerrainWork {
             int rx = mesh.chunkX >> 1, ry = mesh.sectionY >> 1, rz = mesh.chunkZ >> 1;
             Long rKey = Long.valueOf(ChunkMesherPool.packKey(rx, ry, rz));
             RegionBuffer reg = REGIONS.get(rKey);
-            if (reg == null) { reg = new RegionBuffer(rx, ry, rz); REGIONS.put(rKey, reg); }
+            if (reg == null) { reg = new RegionBuffer(rx, ry, rz); REGIONS.put(rKey, reg); lastEvictDist = -1; }
             reg.applyMesh(mesh);
+            meshVersion++;
             if (PENDING_UPLOAD_SET.add(reg)) PENDING_UPLOADS.add(reg);
             workOpsThisFrame++;
             if ((System.nanoTime() - start) > UPLOAD_BUDGET_NS) break;
@@ -249,6 +267,9 @@ final class TerrainWork {
         }
 
         int maxRegDist = (radiusChunks >> 1) + 2;
+        // Eviccao so depende da regiao da camera e do raio: so varre quando eles mudam ou surge regiao nova.
+        if (camRx == lastEvictRx && camRz == lastEvictRz && maxRegDist == lastEvictDist) return;
+        lastEvictRx = camRx; lastEvictRz = camRz; lastEvictDist = maxRegDist;
         Iterator<Map.Entry<Long, RegionBuffer>> it = REGIONS.entrySet().iterator();
         while (it.hasNext()) {
             RegionBuffer reg = it.next().getValue();
@@ -257,6 +278,7 @@ final class TerrainWork {
                 evictBuiltSubchunks(reg);
                 reg.destroy();
                 it.remove();
+                meshVersion++;
             }
         }
     }
@@ -266,10 +288,10 @@ final class TerrainWork {
         for (int ly = 0; ly < 2; ly++) {
             for (int lz = 0; lz < 2; lz++) {
                 for (int lx = 0; lx < 2; lx++) {
-                    Long k = Long.valueOf(ChunkMesherPool.packKey(bx + lx, by + ly, bz + lz));
+                    long k = ChunkMesherPool.packKey(bx + lx, by + ly, bz + lz);
                     if (BUILT_SUBCHUNKS.remove(k)) builtVersion++;
                     INCOMPLETE_SUBCHUNKS.remove(k);
-                    LOADED_CHUNKS.remove(Long.valueOf(pack2(bx + lx, bz + lz)));
+                    LOADED_CHUNKS.remove(pack2(bx + lx, bz + lz));
                 }
             }
         }

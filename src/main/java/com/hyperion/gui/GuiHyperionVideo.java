@@ -66,7 +66,8 @@ public class GuiHyperionVideo extends GuiScreen {
             btnGlRenderer = new GuiOptionWidgets.ToggleButton(100, colLeft, y0, 150, 20, "OpenGL 3.3+", HyperionConfig.enableGlRenderer);
             btnSmartAnim = new GuiOptionWidgets.ToggleButton(101, colRight, y0, 150, 20, "Smart Anim", HyperionConfig.enableSmartAnimations);
             btnCaveCull = new GuiOptionWidgets.ToggleButton(102, colLeft, y0 + 28, 150, 20, "Cave Culling", HyperionConfig.enableCaveCulling);
-            sldMeshThreads = new GuiOptionWidgets.IntSliderButton(103, colRight, y0 + 28, 150, 20, "Mesh Threads", "", 1, 8, 1, HyperionConfig.meshingThreads);
+            sldMeshThreads = new GuiOptionWidgets.IntSliderButton(103, colRight, y0 + 28, 150, 20, "Mesh Threads", "", 0, 8, 1, HyperionConfig.meshingThreads)
+                    .withZeroText("Auto (" + HyperionConfig.effectiveMeshingThreads() + ")");
             btnShaders = new GuiOptionWidgets.ToggleButton(104, colLeft, y0 + 56, 150, 20, "Shaders", HyperionConfig.enableShaders);
             sldShadowDist = new GuiOptionWidgets.IntSliderButton(105, colRight, y0 + 56, 150, 20, "Dist Sombras", "m", 24, 128, 8, HyperionConfig.shadowDistance);
             sldShadowRes = new GuiOptionWidgets.IntSliderButton(106, colLeft, y0 + 84, 310, 20, "Qual. Sombras", "px", 512, 2048, 512, HyperionConfig.shadowResolution);

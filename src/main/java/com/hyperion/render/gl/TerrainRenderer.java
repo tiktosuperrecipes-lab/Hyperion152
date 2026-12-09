@@ -10,7 +10,6 @@ import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.EntityLiving;
 import net.minecraft.world.World;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
@@ -38,14 +37,10 @@ public final class TerrainRenderer {
     private static int visOpaqueCount = 0, visCutoutCount = 0, visTransCount = 0;
     private static int visFbSolidCount = 0, visFbTransCount = 0;
 
-    private static final FloatBuffer MODEL_VIEW_BUF = BufferUtils.createFloatBuffer(16);
-    private static final FloatBuffer PROJ_BUF = BufferUtils.createFloatBuffer(16);
-    private static final FloatBuffer FOG_COLOR_BUF = BufferUtils.createFloatBuffer(16);
-    private static final float[] MV_ARR = new float[16];
-    private static final float[] PR_ARR = new float[16];
-    private static final float[] MVP_ARR = new float[16];
-    private static final FloatBuffer MVP_BUF = BufferUtils.createFloatBuffer(16);
-    private static final float[][] FRUSTUM = new float[6][4];
+    private static final FloatBuffer MODEL_VIEW_BUF = FrameState.modelViewBuf();
+    private static final FloatBuffer PROJ_BUF = FrameState.projBuf();
+    private static final FloatBuffer MVP_BUF = FrameState.mvpBuf();
+    private static final float[][] FRUSTUM = FrameState.FRUSTUM;
 
     private static float cachedFogR, cachedFogG, cachedFogB, cachedFogA;
     private static float cachedFogStart, cachedFogEnd;
@@ -70,7 +65,7 @@ public final class TerrainRenderer {
     private static long frameFbSpentNs = 0L;
     private static int fbRotate = 0;
     private static World lastWorld = null;
-    private static double maxScanMs, maxSnapMs, maxUploadMs, maxFbMs, maxDrawMs;
+    private static double maxScanMs, maxSnapMs, maxUploadMs, maxFbMs, maxDrawMs, maxVisMs;
 
     private TerrainRenderer() {
     }
@@ -131,9 +126,10 @@ public final class TerrainRenderer {
 
     public static String consumePerfReport() {
         String s = String.format(Locale.ENGLISH,
-                "scan=%.2f snap=%.2f up=%.2f fb=%.2f draw=%.2f ms",
-                maxScanMs, maxSnapMs, maxUploadMs, maxFbMs, maxDrawMs);
-        maxScanMs = 0.0D; maxSnapMs = 0.0D; maxUploadMs = 0.0D; maxFbMs = 0.0D; maxDrawMs = 0.0D;
+                "scan=%.2f snap=%.2f up=%.2f vis=%.2f fb=%.2f draw=%.2f light=%.2f ms pcull=%d",
+                maxScanMs, maxSnapMs, maxUploadMs, maxVisMs, maxFbMs, maxDrawMs,
+                BlockLightVolume.consumeSnapshotMs(), ParticleCuller.consumeCulled());
+        maxScanMs = 0.0D; maxSnapMs = 0.0D; maxVisMs = 0.0D; maxUploadMs = 0.0D; maxFbMs = 0.0D; maxDrawMs = 0.0D;
         return s;
     }
 
@@ -163,9 +159,11 @@ public final class TerrainRenderer {
             maxScanMs = Math.max(maxScanMs, TerrainWork.lastScanNs / 1000000.0D);
             maxSnapMs = Math.max(maxSnapMs, TerrainWork.lastSnapNs / 1000000.0D);
             maxUploadMs = Math.max(maxUploadMs, TerrainWork.lastUploadNs / 1000000.0D);
-            readMatricesAndFrustum();
+            FrameState.ensureMatrices();
             readFogState(viewer);
+            long visStart = System.nanoTime();
             VisibilityCuller.compute(camX, camY, camZ, radius, FRUSTUM);
+            maxVisMs = Math.max(maxVisMs, (System.nanoTime() - visStart) / 1000000.0D);
             collectAndSortVisible(camX, camY, camZ, camCx, camCz, radius);
             shadowReadyThisFrame = HyperionConfig.enableShaders && ensureRichShaders()
                     && ShadowRenderer.renderShadowPass(mc, world, camX, camY, camZ, (float) partialTicks);
@@ -302,6 +300,13 @@ public final class TerrainRenderer {
                 shFallbackShader.setUniform1f("u_AlphaCutoff", pass == 0 ? 0.1F : 0.004F);
                 shFallbackShader.setUniform1i("u_FallbackTrans", pass == 0 ? 0 : 1);
                 fbShaderBound = true;
+                boolean split = pass != 0 && PostProcessRenderer.beginFallbackCoverage();
+                shFallbackShader.setUniform1i("u_FbSplit", split ? 1 : 0);
+                shFallbackShader.setUniform1i("u_FbTransDepth", 10);
+                shFallbackShader.setUniform1i("u_FbTransData", 11);
+                PostProcessRenderer.bindTex(10, split ? PostWater.depthTex() : 0);
+                PostProcessRenderer.bindTex(11, split ? PostWater.dataTex() : 0);
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
             }
 
             if (fbRotate >= fbCount) fbRotate = 0;
@@ -320,7 +325,13 @@ public final class TerrainRenderer {
             }
             if (rebuildsNow > 0) fbRotate = (startRot + rebuildsNow) % fbCount;
         }
-        if (fbShaderBound) GL20.glUseProgram(0);
+        if (fbShaderBound) {
+            GL20.glUseProgram(0);
+            PostProcessRenderer.endFallbackCoverage();
+            PostProcessRenderer.bindTex(10, 0);
+            PostProcessRenderer.bindTex(11, 0);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        }
         if (boundShadow) {
             ShadowRenderer.unbindShadowExtras(4, 5, 6);
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
@@ -477,11 +488,9 @@ public final class TerrainRenderer {
     }
 
     private static void readFogState(EntityLiving viewer) {
-        FOG_COLOR_BUF.clear();
-        GL11.glGetFloat(GL11.GL_FOG_COLOR, FOG_COLOR_BUF);
-        cachedFogR = FOG_COLOR_BUF.get(0); cachedFogG = FOG_COLOR_BUF.get(1);
-        cachedFogB = FOG_COLOR_BUF.get(2); cachedFogA = FOG_COLOR_BUF.get(3);
-        boolean linear = GL11.glGetInteger(GL11.GL_FOG_MODE) == GL11.GL_LINEAR;
+        cachedFogR = FrameState.fogR(); cachedFogG = FrameState.fogG();
+        cachedFogB = FrameState.fogB(); cachedFogA = FrameState.fogA();
+        boolean linear = FrameState.fogMode() == GL11.GL_LINEAR;
         boolean underwater = viewer.isInsideOfMaterial(Material.water) || viewer.isInsideOfMaterial(Material.lava);
         if (PhotonAtmosphere.isActive()) {
             // Nevoa vanilla desligada: a nevoa aerea e aplicada no composite (terreno e LOD iguais).
@@ -489,16 +498,16 @@ public final class TerrainRenderer {
         } else if (LodRenderer.isActive() && linear && !underwater) {
             cachedFogStart = LodRenderer.getFogStart(); cachedFogEnd = LodRenderer.getFogEnd(); extendedFogActive = true;
         } else {
-            cachedFogStart = GL11.glGetFloat(GL11.GL_FOG_START); cachedFogEnd = GL11.glGetFloat(GL11.GL_FOG_END); extendedFogActive = false;
+            cachedFogStart = FrameState.fogStart(); cachedFogEnd = FrameState.fogEnd(); extendedFogActive = false;
         }
         postFogMode = 0;
         if (!PhotonAtmosphere.isActive() && HyperionConfig.enableShaders && PostProcessRenderer.isReady()
-                && GL11.glIsEnabled(GL11.GL_FOG)) {
-            int mode = GL11.glGetInteger(GL11.GL_FOG_MODE);
+                && FrameState.fogEnabled()) {
+            int mode = FrameState.fogMode();
             postFogMode = mode == GL11.GL_LINEAR ? 1 : mode == GL11.GL_EXP ? 2 : 3;
             postFogMedium = viewer.isInsideOfMaterial(Material.water) ? 1 : viewer.isInsideOfMaterial(Material.lava) ? 2 : 0;
             postFogStart = cachedFogStart; postFogEnd = cachedFogEnd;
-            postFogDensity = GL11.glGetFloat(GL11.GL_FOG_DENSITY);
+            postFogDensity = FrameState.fogDensity();
             // Terreno, LOD e entidades sem nevoa propria: o composite aplica pela profundidade.
             cachedFogStart = 1.0e6F; cachedFogEnd = 1.0e6F + 1.0F; extendedFogActive = true;
         }
@@ -508,46 +517,10 @@ public final class TerrainRenderer {
         }
     }
 
-    private static void readMatricesAndFrustum() {
-        MODEL_VIEW_BUF.clear(); PROJ_BUF.clear();
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, MODEL_VIEW_BUF);
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, PROJ_BUF);
-        MODEL_VIEW_BUF.get(MV_ARR); PROJ_BUF.get(PR_ARR);
-        MODEL_VIEW_BUF.rewind(); PROJ_BUF.rewind();
-        for (int row = 0; row < 4; row++) {
-            for (int col = 0; col < 4; col++) {
-                float sum = 0.0F;
-                for (int k = 0; k < 4; k++) sum += MV_ARR[col * 4 + k] * PR_ARR[k * 4 + row];
-                MVP_ARR[col * 4 + row] = sum;
-            }
-        }
-        MVP_BUF.clear(); MVP_BUF.put(MVP_ARR); MVP_BUF.flip();
-        setPlane(0, MVP_ARR[3] + MVP_ARR[0], MVP_ARR[7] + MVP_ARR[4], MVP_ARR[11] + MVP_ARR[8],  MVP_ARR[15] + MVP_ARR[12]);
-        setPlane(1, MVP_ARR[3] - MVP_ARR[0], MVP_ARR[7] - MVP_ARR[4], MVP_ARR[11] - MVP_ARR[8],  MVP_ARR[15] - MVP_ARR[12]);
-        setPlane(2, MVP_ARR[3] + MVP_ARR[1], MVP_ARR[7] + MVP_ARR[5], MVP_ARR[11] + MVP_ARR[9],  MVP_ARR[15] + MVP_ARR[13]);
-        setPlane(3, MVP_ARR[3] - MVP_ARR[1], MVP_ARR[7] - MVP_ARR[5], MVP_ARR[11] - MVP_ARR[9],  MVP_ARR[15] - MVP_ARR[13]);
-        setPlane(4, MVP_ARR[3] + MVP_ARR[2], MVP_ARR[7] + MVP_ARR[6], MVP_ARR[11] + MVP_ARR[10], MVP_ARR[15] + MVP_ARR[14]);
-        setPlane(5, MVP_ARR[3] - MVP_ARR[2], MVP_ARR[7] - MVP_ARR[6], MVP_ARR[11] - MVP_ARR[10], MVP_ARR[15] - MVP_ARR[14]);
-    }
-
-    private static void setPlane(int idx, float a, float b, float c, float d) {
-        float len = (float) Math.sqrt(a * a + b * b + c * c);
-        if (len > 0.00001F) {
-            float inv = 1.0F / len;
-            FRUSTUM[idx][0] = a * inv; FRUSTUM[idx][1] = b * inv; FRUSTUM[idx][2] = c * inv; FRUSTUM[idx][3] = d * inv;
-        }
-    }
-
     private static boolean isRegionVisible(RegionBuffer reg, double camX, double camY, double camZ) {
         float minX = (float) ((double) (reg.regionX << 5) - camX);
         float minY = (float) ((double) (reg.regionY << 5) - camY);
         float minZ = (float) ((double) (reg.regionZ << 5) - camZ);
-        float maxX = minX + 32.0F, maxY = minY + 32.0F, maxZ = minZ + 32.0F;
-        for (int p = 0; p < 6; p++) {
-            float a = FRUSTUM[p][0], b = FRUSTUM[p][1], c = FRUSTUM[p][2], d = FRUSTUM[p][3];
-            float px = a >= 0.0F ? maxX : minX, py = b >= 0.0F ? maxY : minY, pz = c >= 0.0F ? maxZ : minZ;
-            if (a * px + b * py + c * pz + d < 0.0F) return false;
-        }
-        return true;
+        return FrameState.isRelBoxInFrustum(minX, minY, minZ, minX + 32.0F, minY + 32.0F, minZ + 32.0F);
     }
 }

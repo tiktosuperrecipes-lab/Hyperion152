@@ -9,7 +9,6 @@ import org.objectweb.asm.tree.MethodNode;
 public final class ObfMappings {
 
     private static final Set<String> TARGET_CLASSES = new HashSet<String>(Arrays.asList(
-            "kx", "net.minecraft.util.MathHelper",
             "ng", "net.minecraft.entity.EntityLiving",
             "px", "net.minecraft.pathfinding.PathNavigate",
             "aab", "net.minecraft.world.World",
@@ -20,10 +19,12 @@ public final class ObfMappings {
             "bir", "net.minecraft.client.renderer.texture.TextureMap",
             "bil", "net.minecraft.client.renderer.texture.TextureStitched",
             "ayb", "net.minecraft.client.gui.GuiVideoSettings",
+            "net.minecraft.client.Minecraft",
             "net.minecraft.client.gui.GuiIngameMenu",
             "net.minecraft.client.renderer.entity.RenderManager",
             "net.minecraft.client.renderer.tileentity.TileEntityRenderer",
             "bfq", "net.minecraft.client.renderer.EntityRenderer",
+            "beu", "net.minecraft.client.particle.EffectRenderer",
             "so", "net.minecraft.entity.player.InventoryPlayer",
             "net.minecraft.client.renderer.ItemRenderer"
     ));

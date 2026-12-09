@@ -36,7 +36,7 @@ public final class ChunkMesherPool {
                 p = pool;
                 if (p == null) {
                     final AtomicInteger idx = new AtomicInteger(1);
-                    p = Executors.newFixedThreadPool(HyperionConfig.meshingThreads, new ThreadFactory() {
+                    p = Executors.newFixedThreadPool(HyperionConfig.effectiveMeshingThreads(), new ThreadFactory() {
                         @Override
                         public Thread newThread(Runnable r) {
                             Thread t = new Thread(r, "Hyperion-Mesher-" + idx.getAndIncrement());
@@ -46,6 +46,7 @@ public final class ChunkMesherPool {
                         }
                     });
                     pool = p;
+                    LOG.info("[HyperionGL] Meshing threads: " + HyperionConfig.effectiveMeshingThreads());
                 }
             }
         }

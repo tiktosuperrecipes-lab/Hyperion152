@@ -45,7 +45,9 @@ public final class ShadowRenderer {
     private static ShaderProgram fallbackShadowShader;
     private static boolean shadersTried = false;
 
-    private static final FloatBuffer CLEAR_BUF = BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer CLEAR_WHITE = (FloatBuffer) BufferUtils.createFloatBuffer(4)
+            .put(1.0F).put(1.0F).put(1.0F).put(1.0F).flip();
+    private static boolean fboMismatchLogged = false;
     private static final IntBuffer PREV_VP = BufferUtils.createIntBuffer(16);
     private static final FloatBuffer SHADOW_MAT_BUF = BufferUtils.createFloatBuffer(16);
     private static final float[] SHADOW_MAT = new float[16];
@@ -150,9 +152,23 @@ public final class ShadowRenderer {
         updateLightVectorAndMatrix(world, camX, camY, camZ, partialTicks, halfExtent, curShadowRes);
         if (sunStrength <= 0.01F) return false;
 
-        int prevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        // Sem glGet por quadro: o vanilla fixa o viewport no tamanho da tela no inicio do renderWorld e o
+        // PostProcessRenderer sabe qual FBO ligou. debug.glErrors volta a consultar o GL (e acusa divergencia).
+        int prevFbo = PostProcessRenderer.worldTargetFbo();
         PREV_VP.clear();
-        GL11.glGetInteger(GL11.GL_VIEWPORT, PREV_VP);
+        if (HyperionConfig.debugGlErrors || prevFbo < 0) {
+            int queried = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+            if (prevFbo >= 0 && queried != prevFbo && !fboMismatchLogged) {
+                fboMismatchLogged = true;
+                System.out.println("[HyperionGL] FBO esperado " + prevFbo + " != ligado " + queried);
+            }
+            prevFbo = queried;
+        }
+        if (HyperionConfig.debugGlErrors) {
+            GL11.glGetInteger(GL11.GL_VIEWPORT, PREV_VP);
+        } else {
+            PREV_VP.put(0).put(0).put(mc.displayWidth).put(mc.displayHeight).flip();
+        }
 
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboOpaqueId);
         GL11.glViewport(0, 0, curShadowRes, curShadowRes);
@@ -199,6 +215,9 @@ public final class ShadowRenderer {
                 if (!reg.hasAnyFallbackWork(0) || !inShadowRange(reg, camX, camY, camZ, halfExtent)) continue;
                 reg.drawFallback(world, 0, 0xFF, camX, camY, camZ, false);
             }
+            GL30.glBindVertexArray(0);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            EntityShadowCaster.draw(mc, world, camX, camY, camZ, partialTicks, halfExtent);
             GL11.glPopMatrix();
             GL11.glEnable(GL11.GL_CULL_FACE);
         }
@@ -210,11 +229,7 @@ public final class ShadowRenderer {
                 GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fboId);
         GL11.glColorMask(true, true, true, true);
-        CLEAR_BUF.clear();
-        GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, CLEAR_BUF);
-        GL11.glClearColor(1.0F, 1.0F, 1.0F, 1.0F);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-        GL11.glClearColor(CLEAR_BUF.get(0), CLEAR_BUF.get(1), CLEAR_BUF.get(2), CLEAR_BUF.get(3));
+        GL30.glClearBuffer(GL11.GL_COLOR, 0, CLEAR_WHITE);
         translucentShadowShader.bind();
         translucentShadowShader.setUniformMatrix4("u_ShadowMatrix", getShadowMatrix());
         translucentShadowShader.setUniform1i("u_ShadowDistort", 1);

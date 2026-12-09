@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.Map;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.core.HyperionStats;
+import com.hyperion.render.gl.FrameState;
 import com.hyperion.render.gl.GlCapabilities;
 import com.hyperion.render.gl.PhotonAtmosphere;
 import com.hyperion.render.gl.PhotonLightColors;
@@ -113,12 +114,14 @@ public final class LodRenderer {
         }
         if (LodSectors.isEmpty()) { HyperionStats.lastLodDrawn = 0; return false; }
 
-        MV_BUF.clear(); PROJ_BUF.clear(); FOG_BUF.clear();
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, MV_BUF);
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, PROJ_BUF);
-        GL11.glGetFloat(GL11.GL_FOG_COLOR, FOG_BUF);
-
-        MV_BUF.get(MV_ARR); PROJ_BUF.get(PROJ_ARR);
+        // Mesmas leituras do terreno neste passe (FrameState): sem glGet duplicado.
+        FrameState.ensureMatrices();
+        System.arraycopy(FrameState.modelViewArr(), 0, MV_ARR, 0, 16);
+        System.arraycopy(FrameState.projArr(), 0, PROJ_ARR, 0, 16);
+        MV_BUF.clear(); MV_BUF.put(MV_ARR); MV_BUF.flip();
+        FOG_BUF.clear();
+        FOG_BUF.put(FrameState.fogR()).put(FrameState.fogG()).put(FrameState.fogB()).put(FrameState.fogA());
+        FOG_BUF.clear();
         realP10 = PROJ_ARR[10]; realP14 = PROJ_ARR[14];
         float lodDistBlocks = Math.max(256.0F, HyperionConfig.lodDistanceChunks * 16.0F);
         float zNear = 16.0F, zFar = lodDistBlocks * 2.4F;

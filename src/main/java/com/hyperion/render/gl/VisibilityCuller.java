@@ -23,6 +23,15 @@ public final class VisibilityCuller {
     private static final byte[] ENTRY_MASK = new byte[GRID_SIZE];
     private static final int[] QUEUE = new int[GRID_SIZE * 2];
     private static final RegionBuffer[] REG_GRID = new RegionBuffer[REG_GRID_SIZE];
+    // Teste de frustum memorizado por subchunk dentro do quadro (cada no pode ser alcancado por ate 6 faces).
+    private static final int[] FR_STAMP = new int[GRID_SIZE];
+    private static final boolean[] FR_RESULT = new boolean[GRID_SIZE];
+
+    // Entradas do ultimo calculo: se nada mudou (camera parada, sem malhas novas), o resultado e o mesmo.
+    private static boolean lastValid = false;
+    private static double lastCamX, lastCamY, lastCamZ;
+    private static int lastRadius, lastTerrainVersion;
+    private static final float[] LAST_FRUSTUM = new float[24];
 
     private static int curStamp = 1;
     private static int originCx = 0, originCz = 0, activeRad = 0;
@@ -33,11 +42,33 @@ public final class VisibilityCuller {
 
     public static void reset() {
         cullingActive = false;
+        lastValid = false;
+    }
+
+    private static boolean sameInputs(double camX, double camY, double camZ, int radiusChunks, float[][] frustum) {
+        if (!lastValid || camX != lastCamX || camY != lastCamY || camZ != lastCamZ
+                || radiusChunks != lastRadius || TerrainWork.meshVersion != lastTerrainVersion) return false;
+        for (int p = 0; p < 6; p++) {
+            for (int i = 0; i < 4; i++) {
+                if (Float.floatToRawIntBits(frustum[p][i]) != Float.floatToRawIntBits(LAST_FRUSTUM[p * 4 + i])) return false;
+            }
+        }
+        return true;
+    }
+
+    private static void storeInputs(double camX, double camY, double camZ, int radiusChunks, float[][] frustum) {
+        lastCamX = camX; lastCamY = camY; lastCamZ = camZ;
+        lastRadius = radiusChunks; lastTerrainVersion = TerrainWork.meshVersion;
+        for (int p = 0; p < 6; p++) {
+            for (int i = 0; i < 4; i++) LAST_FRUSTUM[p * 4 + i] = frustum[p][i];
+        }
+        lastValid = true;
     }
 
     static void compute(double camX, double camY, double camZ, int radiusChunks, float[][] frustum) {
         if (!HyperionConfig.enableCaveCulling) {
             cullingActive = false;
+            lastValid = false;
             return;
         }
         int camCx = MathHelper.floor_double(camX) >> 4;
@@ -45,8 +76,10 @@ public final class VisibilityCuller {
         int camCz = MathHelper.floor_double(camZ) >> 4;
         if (camSy < 0 || camSy > 15) {
             cullingActive = false;
+            lastValid = false;
             return;
         }
+        if (cullingActive && sameInputs(camX, camY, camZ, radiusChunks, frustum)) return;
 
         int rad = radiusChunks + 1;
         if (rad > RAD_MAX) rad = RAD_MAX;
@@ -69,6 +102,7 @@ public final class VisibilityCuller {
         int stamp = ++curStamp;
         if (stamp == 0) {
             Arrays.fill(VIS_STAMP, 0);
+            Arrays.fill(FR_STAMP, 0);
             stamp = curStamp = 1;
         }
 
@@ -111,11 +145,15 @@ public final class VisibilityCuller {
                 if (ndx < -rad || ndx > rad || ndz < -rad || ndz > rad) continue;
 
                 int nCx = camCx + ndx, nCz = camCz + ndz;
+                int nIdx = (nlz * 16 + nsy) * SPAN + nlx;
                 if (Math.abs(ndx) > 1 || Math.abs(ndz) > 1 || Math.abs(nsy - camSy) > 1) {
-                    if (!isSubchunkInFrustum(nCx, nsy, nCz, camX, camY, camZ, frustum)) continue;
+                    if (FR_STAMP[nIdx] != stamp) {
+                        FR_STAMP[nIdx] = stamp;
+                        FR_RESULT[nIdx] = isSubchunkInFrustum(nCx, nsy, nCz, camX, camY, camZ, frustum);
+                    }
+                    if (!FR_RESULT[nIdx]) continue;
                 }
 
-                int nIdx = (nlz * 16 + nsy) * SPAN + nlx;
                 if (VIS_STAMP[nIdx] != stamp) {
                     VIS_STAMP[nIdx] = stamp;
                     ENTRY_MASK[nIdx] = 0;
@@ -132,6 +170,7 @@ public final class VisibilityCuller {
             }
         }
         cullingActive = true;
+        storeInputs(camX, camY, camZ, radiusChunks, frustum);
     }
 
     static int getRegionVisibleMask(int regX, int regY, int regZ) {
@@ -158,17 +197,22 @@ public final class VisibilityCuller {
     }
 
     public static boolean isBoxVisible(AxisAlignedBB bb) {
-        if (!cullingActive || bb == null || !HyperionConfig.enableCaveCulling) return true;
-        int minSy = MathHelper.floor_double(bb.minY) >> 4;
-        int maxSy = MathHelper.floor_double(bb.maxY) >> 4;
+        if (bb == null) return true;
+        return isBoxVisible(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ);
+    }
+
+    public static boolean isBoxVisible(double bMinX, double bMinY, double bMinZ, double bMaxX, double bMaxY, double bMaxZ) {
+        if (!cullingActive || !HyperionConfig.enableCaveCulling) return true;
+        int minSy = MathHelper.floor_double(bMinY) >> 4;
+        int maxSy = MathHelper.floor_double(bMaxY) >> 4;
         if (maxSy < 0 || minSy > 15) return true;
         if (minSy < 0) minSy = 0;
         if (maxSy > 15) maxSy = 15;
 
-        int minCx = MathHelper.floor_double(bb.minX) >> 4;
-        int maxCx = MathHelper.floor_double(bb.maxX) >> 4;
-        int minCz = MathHelper.floor_double(bb.minZ) >> 4;
-        int maxCz = MathHelper.floor_double(bb.maxZ) >> 4;
+        int minCx = MathHelper.floor_double(bMinX) >> 4;
+        int maxCx = MathHelper.floor_double(bMaxX) >> 4;
+        int minCz = MathHelper.floor_double(bMinZ) >> 4;
+        int maxCz = MathHelper.floor_double(bMaxZ) >> 4;
 
         for (int cz = minCz; cz <= maxCz; cz++) {
             for (int cx = minCx; cx <= maxCx; cx++) {

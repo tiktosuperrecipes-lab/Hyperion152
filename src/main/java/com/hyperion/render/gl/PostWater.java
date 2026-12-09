@@ -189,6 +189,10 @@ final class PostWater {
         shader.setUniform1i("u_BackDepth", 8);
         shader.setUniform1i("u_LodWaterDist", 9);
         shader.setUniform1i("u_SceneColor", 10);
+        PostProcessRenderer.bindTex(11, PostProcessRenderer.frontColorTex());
+        PostProcessRenderer.bindTex(12, PostProcessRenderer.frontTdTex());
+        shader.setUniform1i("u_FbFront", 11);
+        shader.setUniform1i("u_FbFrontTd", 12);
         shader.setUniform1i("u_HasHand", hasHand ? 1 : 0);
         shader.setUniform1i("u_HdrTex", 0);
         shader.setUniform1i("u_DepthTex", 1);
@@ -210,6 +214,8 @@ final class PostWater {
         PhotonAtmosphere.unbindTextures(5, 6);
         PostProcessRenderer.bindTex(9, 0);
         PostProcessRenderer.bindTex(10, 0);
+        PostProcessRenderer.bindTex(11, 0);
+        PostProcessRenderer.bindTex(12, 0);
         PostProcessRenderer.bindTex(8, 0);
         PostProcessRenderer.bindTex(7, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);

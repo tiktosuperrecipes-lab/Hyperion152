@@ -7,6 +7,7 @@ import net.minecraft.block.BlockHalfSlab;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.NibbleArray;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 public final class MeshBuilder {
@@ -20,7 +21,32 @@ public final class MeshBuilder {
         }
     };
 
+    // Cores de bioma por quadro: cada getter dispara um evento Forge (EventBus.post + alocacao) e so depende do
+    // bioma, entao dentro do mesmo quadro o resultado e o mesmo. So thread principal.
+    private static final int[] BIOME_STAMP = new int[256];
+    private static final int[] BIOME_GRASS = new int[256], BIOME_FOLIAGE = new int[256], BIOME_WATER = new int[256];
+    private static int biomeFrame = 1;
+
     private MeshBuilder() {
+    }
+
+    /** Chamado uma vez por quadro (TerrainWork.tick): invalida o cache de cores de bioma. */
+    static void beginFrame() {
+        if (++biomeFrame == 0) {
+            Arrays.fill(BIOME_STAMP, 0);
+            biomeFrame = 1;
+        }
+    }
+
+    private static int cacheBiomeColors(BiomeGenBase biome) {
+        int id = biome.biomeID & 255;
+        if (BIOME_STAMP[id] != biomeFrame || BiomeGenBase.biomeList[id] != biome) {
+            BIOME_GRASS[id] = biome.getBiomeGrassColor();
+            BIOME_FOLIAGE[id] = biome.getBiomeFoliageColor();
+            BIOME_WATER[id] = biome.getWaterColorMultiplier();
+            BIOME_STAMP[id] = biomeFrame;
+        }
+        return id;
     }
 
     public static SubchunkSnapshot captureSnapshot(World world, int chunkX, int sectionY, int chunkZ) {
@@ -56,9 +82,11 @@ public final class MeshBuilder {
                 int wx = baseX + px - 1;
                 int cxOff = px == 0 ? 0 : (px >= 17 ? 2 : 1);
                 BiomeGenBase biome = readBiomeFast(chunks[czOff * 3 + cxOff], wx, wz);
-                int gc = biome != null ? biome.getBiomeGrassColor() : 0x7CBD6B;
-                int fc = biome != null ? biome.getBiomeFoliageColor() : 0x48B518;
-                int wc = biome != null ? biome.getWaterColorMultiplier() : 0xFFFFFF;
+                int gc = 0x7CBD6B, fc = 0x48B518, wc = 0xFFFFFF;
+                if (biome != null) {
+                    int bid = cacheBiomeColors(biome);
+                    gc = BIOME_GRASS[bid]; fc = BIOME_FOLIAGE[bid]; wc = BIOME_WATER[bid];
+                }
                 for (int dz = 0; dz < 2; dz++) {
                     for (int dx = 0; dx < 2; dx++) {
                         int idx2d = (pz + dz) * 18 + (px + dx);
@@ -70,35 +98,59 @@ public final class MeshBuilder {
             }
         }
 
+        // Leitura direta dos arrays da secao em corridas (borda -X, 16 centrais, borda +X): mesmo resultado de
+        // getExtBlockID/getExtBlockMetadata/get*lightValue, sem ~6 chamadas virtuais por celula na thread principal.
         for (int py = 0; py < 18; py++) {
             int wy = baseY + py - 1;
             int sy = wy >> 4, ly = wy & 15;
             boolean validY = (wy >= 0 && wy < 256);
             for (int pz = 0; pz < 18; pz++) {
+                int row = (py * 18 + pz) * 18;
+                if (!validY) {
+                    for (int px = 0; px < 18; px++) snap.clearCell(row + px, false);
+                    continue;
+                }
                 int czOff = pz == 0 ? 0 : (pz >= 17 ? 2 : 1);
                 int lz = (baseZ + pz - 1) & 15;
-                int row = (py * 18 + pz) * 18;
-                for (int px = 0; px < 18; px++) {
-                    int idx = row + px;
-                    if (!validY) { snap.clearCell(idx, false); continue; }
-                    int cxOff = px == 0 ? 0 : (px >= 17 ? 2 : 1);
-                    Chunk c = chunks[czOff * 3 + cxOff];
-                    if (c == null) { snap.clearCell(idx, false); continue; }
-                    int lx = (baseX + px - 1) & 15;
-                    ExtendedBlockStorage ebs = c.getBlockStorageArray()[sy];
-                    if (ebs != null) {
-                        int id = ebs.getExtBlockID(lx, ly, lz);
-                        snap.blockIds[idx] = (short) id;
-                        snap.metas[idx] = id > 0 ? (byte) ebs.getExtBlockMetadata(lx, ly, lz) : 0;
-                        snap.blockLights[idx] = (byte) ebs.getExtBlocklightValue(lx, ly, lz);
-                        snap.skyLights[idx] = hasSky ? (byte) ebs.getExtSkylightValue(lx, ly, lz) : 0;
-                    } else {
-                        snap.clearCell(idx, hasSky && c.canBlockSeeTheSky(lx, wy, lz));
-                    }
-                }
+                copyRun(snap, chunks[czOff * 3], sy, wy, ly, lz, 15, row, 1, hasSky);
+                copyRun(snap, chunks[czOff * 3 + 1], sy, wy, ly, lz, 0, row + 1, 16, hasSky);
+                copyRun(snap, chunks[czOff * 3 + 2], sy, wy, ly, lz, 0, row + 17, 1, hasSky);
             }
         }
         return snap;
+    }
+
+    private static void copyRun(SubchunkSnapshot snap, Chunk c, int sy, int wy, int ly, int lz,
+            int lx0, int dst, int n, boolean hasSky) {
+        if (c == null) {
+            for (int i = 0; i < n; i++) snap.clearCell(dst + i, false);
+            return;
+        }
+        ExtendedBlockStorage ebs = c.getBlockStorageArray()[sy];
+        if (ebs == null) {
+            for (int i = 0; i < n; i++) snap.clearCell(dst + i, hasSky && c.canBlockSeeTheSky(lx0 + i, wy, lz));
+            return;
+        }
+        byte[] lsb = ebs.getBlockLSBArray();
+        NibbleArray msbArr = ebs.getBlockMSBArray();
+        byte[] msb = msbArr != null ? msbArr.data : null;
+        byte[] meta = ebs.getMetadataArray().data;
+        byte[] bl = ebs.getBlocklightArray().data;
+        NibbleArray slArr = hasSky ? ebs.getSkylightArray() : null;
+        byte[] sl = slArr != null ? slArr.data : null;
+        short[] ids = snap.blockIds;
+        byte[] metas = snap.metas, bls = snap.blockLights, sls = snap.skyLights;
+        int base = (ly << 8) | (lz << 4) | lx0;
+        for (int i = 0; i < n; i++) {
+            int li = base + i, half = li >> 1, shift = (li & 1) << 2;
+            int id = lsb[li] & 255;
+            if (msb != null) id |= ((msb[half] >> shift) & 15) << 8;
+            int d = dst + i;
+            ids[d] = (short) id;
+            metas[d] = id > 0 ? (byte) ((meta[half] >> shift) & 15) : 0;
+            bls[d] = (byte) ((bl[half] >> shift) & 15);
+            sls[d] = sl != null ? (byte) ((sl[half] >> shift) & 15) : 0;
+        }
     }
 
     private static BiomeGenBase readBiomeFast(Chunk chunk, int wx, int wz) {
@@ -334,6 +386,22 @@ public final class MeshBuilder {
         int getMeta(int px, int py, int pz) { return metas[(py * 18 + pz) * 18 + px] & 0xFF; }
         int getBlockLight(int px, int py, int pz) { return blockLights[(py * 18 + pz) * 18 + px] & 15; }
         int getSkyLight(int px, int py, int pz) { return skyLights[(py * 18 + pz) * 18 + px] & 15; }
+        // Como World.getLightBrightnessForSkyBlocks: escada/slab guardam luz 0 na propria celula; vale o maximo dos 6 vizinhos.
+        int getBlockLightNb(int px, int py, int pz) { return lightNb(blockLights, px, py, pz); }
+        int getSkyLightNb(int px, int py, int pz) { return lightNb(skyLights, px, py, pz); }
+        private int lightNb(byte[] arr, int px, int py, int pz) {
+            int id = getId(px, py, pz);
+            if (id <= 0 || id >= Block.useNeighborBrightness.length || !Block.useNeighborBrightness[id]) {
+                return arr[(py * 18 + pz) * 18 + px] & 15;
+            }
+            int m = 0;
+            for (int d = 0; d < 6; d++) {
+                int x = px + (d == 0 ? -1 : d == 1 ? 1 : 0), y = py + (d == 2 ? -1 : d == 3 ? 1 : 0), z = pz + (d == 4 ? -1 : d == 5 ? 1 : 0);
+                if (x < 0 || x > 17 || y < 0 || y > 17 || z < 0 || z > 17) continue;
+                m = Math.max(m, arr[(y * 18 + z) * 18 + x] & 15);
+            }
+            return m;
+        }
         boolean isOpaque(int px, int py, int pz) {
             int id = getId(px, py, pz);
             if (id <= 0 || id >= Block.blocksList.length) return false;

@@ -17,6 +17,8 @@ uniform float u_FrameOffset;
 uniform sampler2D u_HandDepth;
 uniform sampler2D u_BackDepth;   // face de saida da agua (ou opacos), para a espessura do volume
 uniform int u_HasHand;
+uniform sampler2D u_FbFront;   // translucidos fallback (mod) na frente da agua/gelo: rgb pre-multiplicado
+uniform sampler2D u_FbFrontTd; // r = transmitancia, g = distancia ponderada pela cobertura
 
 in vec2 v_Uv;
 flat in vec3 v_SunColor;
@@ -102,6 +104,21 @@ vec4 traceSsr(vec3 origin, vec3 dir, float dither, vec2 size, out float hitDist)
     return vec4(0.0);
 }
 
+// Camada frontal dos blocos de mod sobre o translucido resolvido, com nevoa pela distancia do proprio bloco.
+vec4 withFront(vec3 color, ivec2 px, vec3 rayDirW) {
+    vec2 td = texelFetch(u_FbFrontTd, px, 0).rg;
+    float fa = 1.0 - td.x;
+    if (fa > 0.002) {
+        float d = td.y / fa;
+        mat2x3 fog = u_Underwater == 1 ? underwaterFog(rayDirW, d)
+                   : u_FogMode > 0 ? vanilla_fog(d)
+                   : air_fog_analytic(u_CamPos.y, rayDirW, d, max(eye_skylight, linear_step(16.0, 64.0, d)),
+                                      get_fog_params(get_weather()));
+        color = color * (1.0 - fa) + texelFetch(u_FbFront, px, 0).rgb * fog[1] + fog[0] * fa;
+    }
+    return vec4(max0(color), 1.0);
+}
+
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     vec2 size = vec2(textureSize(u_HdrTex, 0));
@@ -138,7 +155,7 @@ void main() {
 
     // Debaixo d'agua, faces de agua que dao para bolsoes de ar (tunel de vidro): o composite ja aplicou a nevoa.
     if (isWater && !fromBelow && u_Underwater == 1) {
-        fragColor = vec4(bg, 1.0);
+        fragColor = withFront(bg, px, rayDirW);
         return;
     }
     if (fromBelow && u_Underwater == 1) {
@@ -160,7 +177,7 @@ void main() {
             c = texture(u_HdrTex, uv).rgb * (1.0 - Fu) + reflection * Fu;
         }
         mat2x3 uf = underwaterFog(rayDirW, tDist);
-        fragColor = vec4(max0(c * uf[1] + uf[0]), 1.0);
+        fragColor = withFront(max0(c * uf[1] + uf[0]), px, rayDirW);
         return;
     }
 
@@ -226,5 +243,5 @@ void main() {
         float alpha = surf.a;
         color = refracted * (1.0 - alpha) * (1.0 - F) + (surf.rgb + reflection * F) * fog[1] + fog[0] * alpha;
     }
-    fragColor = vec4(max0(color), 1.0);
+    fragColor = withFront(max0(color), px, rayDirW);
 }

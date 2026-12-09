@@ -73,7 +73,8 @@ final class MeshGeometry {
             int nid = snap.getId(nx, ny, nz);
             Block nb = (nid > 0 && nid < Block.blocksList.length) ? Block.blocksList[nid] : null;
             if (nb != null) {
-                if (nb.isOpaqueCube() && (fullCube || face != 1)) continue;
+                // So descarta a face que encosta na borda da celula (slab superior: base recuada em 0.5).
+                if (nb.isOpaqueCube() && (face == 0 ? minY == 0.0F : face != 1 || maxY == 1.0F)) continue;
                 if (!fullCube && nid == id && snap.getMeta(nx, ny, nz) == meta && face > 1) continue;
                 if ((id == Block.glass.blockID && nid == Block.glass.blockID)
                         || (id == Block.ice.blockID && nid == Block.ice.blockID)) continue;
@@ -85,18 +86,18 @@ final class MeshGeometry {
 
             int rgb = ((tint != 0xFFFFFF) && (id != Block.grass.blockID || face == 1)) ? tint : 0xFFFFFF;
             float baseShade = FACE_SHADE[face];
-            int baseBl = snap.getBlockLight(nx, ny, nz);
-            int baseSl = snap.getSkyLight(nx, ny, nz);
+            int baseBl = snap.getBlockLightNb(nx, ny, nz);
+            int baseSl = snap.getSkyLightNb(nx, ny, nz);
             if (!fullCube && id != Block.snow.blockID) {
-                baseBl = Math.max(baseBl, snap.getBlockLight(px, py, pz));
-                baseSl = Math.max(baseSl, snap.getSkyLight(px, py, pz));
+                baseBl = Math.max(baseBl, snap.getBlockLightNb(px, py, pz));
+                baseSl = Math.max(baseSl, snap.getSkyLightNb(px, py, pz));
             }
             if ((baseBl == 0 && baseSl == 0) && (!fullCube || (nb != null && !nb.isOpaqueCube()))) {
                 for (int d = 0; d < 6; d++) {
                     int ax = clamp18(nx + DX[d]), ay = clamp18(ny + DY[d]), az = clamp18(nz + DZ[d]);
                     if (!snap.isOpaque(ax, ay, az)) {
-                        baseBl = Math.max(baseBl, snap.getBlockLight(ax, ay, az));
-                        baseSl = Math.max(baseSl, snap.getSkyLight(ax, ay, az));
+                        baseBl = Math.max(baseBl, snap.getBlockLightNb(ax, ay, az));
+                        baseSl = Math.max(baseSl, snap.getSkyLightNb(ax, ay, az));
                     }
                 }
             }
@@ -114,9 +115,9 @@ final class MeshGeometry {
                     cornerAo[c] = (fullCube || id == Block.snow.blockID)
                             ? ((o1 && o2) ? 0.58F : (1.0F - ((o1 ? 1 : 0) + (o2 ? 1 : 0) + (oc ? 1 : 0)) * 0.11F)) : 1.0F;
                     int sumBl = baseBl, sumSl = baseSl, n = 1;
-                    if (!o1) { sumBl += snap.getBlockLight(c1x, c1y, c1z); sumSl += snap.getSkyLight(c1x, c1y, c1z); n++; }
-                    if (!o2) { sumBl += snap.getBlockLight(c2x, c2y, c2z); sumSl += snap.getSkyLight(c2x, c2y, c2z); n++; }
-                    if ((!o1 || !o2) && !oc) { sumBl += snap.getBlockLight(c3x, c3y, c3z); sumSl += snap.getSkyLight(c3x, c3y, c3z); n++; }
+                    if (!o1) { sumBl += snap.getBlockLightNb(c1x, c1y, c1z); sumSl += snap.getSkyLightNb(c1x, c1y, c1z); n++; }
+                    if (!o2) { sumBl += snap.getBlockLightNb(c2x, c2y, c2z); sumSl += snap.getSkyLightNb(c2x, c2y, c2z); n++; }
+                    if ((!o1 || !o2) && !oc) { sumBl += snap.getBlockLightNb(c3x, c3y, c3z); sumSl += snap.getSkyLightNb(c3x, c3y, c3z); n++; }
                     cornerBc[c] = ChunkVertexFormat.lightToCoord((float) sumBl / (float) n);
                     cornerSc[c] = ChunkVertexFormat.lightToCoord((float) sumSl / (float) n);
                 }
@@ -268,6 +269,14 @@ final class MeshGeometry {
             float x0, float y0, float z0, float x1, float y1, float z1,
             Icon icon, int rgb, float baseShade, float[] ao, int[] bc, int[] sc, int mat) {
         float u0 = icon.getMinU(), u1 = icon.getMaxU(), v0 = icon.getMinV(), v1 = icon.getMaxV();
+        if (face >= 2) {
+            float by = (float) Math.floor(y0);
+            float fy0 = y0 - by, fy1 = y1 - by;
+            if (fy0 > 0.0F || fy1 < 1.0F) {
+                v0 = icon.getInterpolatedV(16.0D - fy1 * 16.0D);
+                v1 = icon.getInterpolatedV(16.0D - fy0 * 16.0D);
+            }
+        }
         float vx0 = 0, vy0 = 0, vz0 = 0, vu0 = 0, vv0 = 0, vx1 = 0, vy1 = 0, vz1 = 0, vu1 = 0, vv1 = 0;
         float vx2 = 0, vy2 = 0, vz2 = 0, vu2 = 0, vv2 = 0, vx3 = 0, vy3 = 0, vz3 = 0, vu3 = 0, vv3 = 0;
         switch (face) {

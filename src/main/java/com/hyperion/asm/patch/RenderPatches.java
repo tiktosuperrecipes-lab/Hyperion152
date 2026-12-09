@@ -10,6 +10,7 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -25,6 +26,12 @@ public final class RenderPatches {
         }
         if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.EntityRenderer")) {
             return patchEntityRenderer(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, "beu", "net.minecraft.client.particle.EffectRenderer")) {
+            return patchEffectRenderer(bytes);
+        }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.Minecraft")) {
+            return patchMinecraft(bytes);
         }
         if (ObfMappings.isClass(rawName, transformedName, "bir", "net.minecraft.client.renderer.texture.TextureMap")) {
             return patchTextureMap(bytes);
@@ -208,7 +215,9 @@ public final class RenderPatches {
         for (int i = 0, n = methods.size(); i < n; i++) {
             MethodNode mn = methods.get(i);
             if ("(F)V".equals(mn.desc)
-                    && ObfMappings.matchMethodName(mn.name, null, "func_78448_c", "renderWarpedTextureOverlay")) {
+                    && (ObfMappings.matchMethodName(mn.name, null, "func_78448_c", "renderWarpedTextureOverlay")
+                        || hasLdc(mn, "/misc/water.png"))) {
+                System.out.println("[Hyperion] Overlay de agua vanilla desativado em ItemRenderer." + mn.name);
                 InsnList head = new InsnList();
                 LabelNode cont = new LabelNode();
                 head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
@@ -221,7 +230,16 @@ public final class RenderPatches {
                 break;
             }
         }
+        if (!modified) System.out.println("[Hyperion] AVISO: overlay de agua vanilla nao encontrado no ItemRenderer.");
         return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    /** Nome do metodo independente: notch, SRG ou MCP, o metodo do overlay e o unico (F)V com essa textura. */
+    private static boolean hasLdc(MethodNode mn, String value) {
+        for (AbstractInsnNode insn = mn.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn instanceof LdcInsnNode && value.equals(((LdcInsnNode) insn).cst)) return true;
+        }
+        return false;
     }
 
     @SuppressWarnings("unchecked")
@@ -272,6 +290,64 @@ public final class RenderPatches {
             }
         }
         return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    /** renderParticles/renderLitParticles: EntityFX.renderParticle -> ParticleCuller.render (mesma pilha). */
+    @SuppressWarnings("unchecked")
+    private static byte[] patchEffectRenderer(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            boolean target = ObfMappings.matchMethod(mn, "a", "func_78874_a", "renderParticles",
+                    "(Lmp;F)V", "(Lnet/minecraft/entity/Entity;F)V")
+                    || ObfMappings.matchMethod(mn, "b", "func_78872_b", "renderLitParticles",
+                    "(Lmp;F)V", "(Lnet/minecraft/entity/Entity;F)V");
+            if (!target) continue;
+            for (AbstractInsnNode insn = mn.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+                MethodInsnNode m = (MethodInsnNode) insn;
+                boolean owner = "bet".equals(m.owner) || "net/minecraft/client/particle/EntityFX".equals(m.owner);
+                boolean desc = "(Lbgd;FFFFFF)V".equals(m.desc)
+                        || "(Lnet/minecraft/client/renderer/Tessellator;FFFFFF)V".equals(m.desc);
+                if (!owner || !desc || !ObfMappings.matchMethodName(m.name, "a", "func_70539_a", "renderParticle")) continue;
+                MethodInsnNode repl = new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hyperion/render/gl/ParticleCuller",
+                        "render", "(Lnet/minecraft/client/particle/EntityFX;Lnet/minecraft/client/renderer/Tessellator;FFFFFF)V");
+                mn.instructions.set(m, repl);
+                insn = repl;
+                modified = true;
+            }
+        }
+        return modified ? AsmUtils.writeClass(cn, false) : bytes;
+    }
+
+    /** checkGLError: glGetError por frame e um sync com o driver; so roda com debug.glErrors. */
+    @SuppressWarnings("unchecked")
+    private static byte[] patchMinecraft(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        List<MethodNode> methods = (List<MethodNode>) cn.methods;
+        for (int i = 0, n = methods.size(); i < n; i++) {
+            MethodNode mn = methods.get(i);
+            if ((mn.access & Opcodes.ACC_STATIC) != 0 || !"(Ljava/lang/String;)V".equals(mn.desc)) continue;
+            if (!callsGlGetError(mn)) continue;
+            AsmUtils.injectVoidHeadCancel(mn, "com/hyperion/asm/patch/RenderHooks",
+                    "hookSkipGlErrorCheck", "(Ljava/lang/Object;)Z");
+            modified = true;
+            break;
+        }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    private static boolean callsGlGetError(MethodNode mn) {
+        for (AbstractInsnNode insn = mn.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() == Opcodes.INVOKESTATIC) {
+                MethodInsnNode m = (MethodInsnNode) insn;
+                if ("org/lwjgl/opengl/GL11".equals(m.owner) && "glGetError".equals(m.name)) return true;
+            }
+        }
+        return false;
     }
 
     private static byte[] patchTextureMap(byte[] bytes) {

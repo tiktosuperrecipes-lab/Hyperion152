@@ -20,6 +20,11 @@ public final class PostProcessRenderer {
 
     private static int curW = 0, curH = 0;
     private static int sceneFbo = 0, sceneColorTex = 0, sceneDepthTex = 0;
+    private static int sceneCovTex = 0; // cobertura dos translucidos fallback (blocos de mod) sobre o ceu
+    // Fallback translucido na frente da agua/gelo: cor pre-multiplicada; (transmitancia, distancia ponderada).
+    private static int frontColorTex = 0, frontTdTex = 0;
+    private static boolean alphaTestWasOn = false;
+    private static boolean fbCovBound = false;
     private static int worldDepthFbo = 0, worldDepthTex = 0; // profundidade do mundo antes da mao
     private static boolean handCaptured = false;
     private static int envFbo = 0, envCloudTex = 0, envAoTex = 0;
@@ -90,6 +95,18 @@ public final class PostProcessRenderer {
 
         savedPrevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, sceneFbo);
+        if (sceneCovTex != 0) {
+            IntBuffer bufs4 = BufferUtils.createIntBuffer(4);
+            bufs4.put(GL11.GL_NONE).put(GL30.GL_COLOR_ATTACHMENT1).put(GL30.GL_COLOR_ATTACHMENT2).put(GL30.GL_COLOR_ATTACHMENT3).flip();
+            GL20.glDrawBuffers(bufs4);
+            FloatBuffer zero = BufferUtils.createFloatBuffer(4);
+            GL30.glClearBuffer(GL11.GL_COLOR, 1, zero);
+            GL30.glClearBuffer(GL11.GL_COLOR, 2, zero);
+            FloatBuffer td = BufferUtils.createFloatBuffer(4);
+            td.put(1.0F).put(0.0F).put(0.0F).put(0.0F).flip();
+            GL30.glClearBuffer(GL11.GL_COLOR, 3, td);
+            GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
+        }
         activeThisFrame = true;
         PhotonAtmosphere.beginFrame(mc);
     }
@@ -187,9 +204,11 @@ public final class PostProcessRenderer {
         bindTex(4, handDepth);
         bindTex(9, PostWater.hasFrame() ? PostWater.dataTex() : 0);
         bindTex(10, PostWater.hasFrame() ? PostWater.depthTex() : 0);
+        bindTex(11, sceneCovTex);
         PhotonAtmosphere.bindTextures(5, -1, -1, 6);
 
         compositeShader.bind();
+        compositeShader.setUniform1i("u_FbCovTex", 11);
         compositeShader.setUniform1i("u_SceneTex", 0);
         compositeShader.setUniform1i("u_DepthTex", 1);
         compositeShader.setUniform1i("u_CloudTex", 2);
@@ -222,6 +241,8 @@ public final class PostProcessRenderer {
         if (shadowOk) compositeShader.setUniformMatrix4("u_ShadowMatrix", ShadowRenderer.getShadowMatrix());
         prBuf.rewind(); mvBuf.rewind();
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        bindTex(11, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
         PhotonAtmosphere.unbindTextures(5, 6);
 
         // 3. TAA + exposicao automatica, 4. bloom
@@ -268,6 +289,9 @@ public final class PostProcessRenderer {
 
     public static boolean isActiveThisFrame() { return activeThisFrame && fboValid; }
 
+    /** FBO do mundo ligado neste quadro (cena), ou -1 se desconhecido. */
+    static int worldTargetFbo() { return activeThisFrame ? sceneFbo : -1; }
+
     /** Antes da mao (glClear de profundidade): guarda a profundidade do mundo; a mao vai para a cena. */
     public static void beforeHand() {
         if (!activeThisFrame || !fboValid || worldDepthFbo == 0) return;
@@ -309,6 +333,32 @@ public final class PostProcessRenderer {
     static ShaderProgram beginWaterBackFaces(FloatBuffer mvp) {
         return PostWater.beginBackFaces(sceneFbo, mvp);
     }
+
+    /** Fallback translucido (blocos de mod): grava tambem a cobertura para o composite nao apaga-los sobre o ceu. */
+    /** true = camada frontal ligada: o shader deve receber u_FbSplit = 1 e as texturas do G-buffer translucido. */
+    static boolean beginFallbackCoverage() {
+        if (!activeThisFrame || !fboValid || sceneCovTex == 0) return false;
+        if (GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING) != sceneFbo) return false;
+        IntBuffer bufs = BufferUtils.createIntBuffer(4);
+        bufs.put(GL30.GL_COLOR_ATTACHMENT0).put(GL30.GL_COLOR_ATTACHMENT1)
+            .put(GL30.GL_COLOR_ATTACHMENT2).put(GL30.GL_COLOR_ATTACHMENT3).flip();
+        GL20.glDrawBuffers(bufs);
+        // Fragmento da camada frontal sai com alpha 0 na cena: o alpha test fixo o descartaria (o shader ja corta).
+        alphaTestWasOn = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        fbCovBound = true;
+        return PostWater.hasFrame();
+    }
+
+    static void endFallbackCoverage() {
+        if (!fbCovBound) return;
+        fbCovBound = false;
+        GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
+        if (alphaTestWasOn) GL11.glEnable(GL11.GL_ALPHA_TEST);
+    }
+
+    static int frontColorTex() { return frontColorTex; }
+    static int frontTdTex() { return frontTdTex; }
 
     public static void endTranslucentPass() {
         GL11.glEnable(GL11.GL_ALPHA_TEST);
@@ -358,6 +408,13 @@ public final class PostProcessRenderer {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, sceneFbo);
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, sceneColorTex, 0);
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, sceneDepthTex, 0);
+            sceneCovTex = createTex(w, h, GL30.GL_R16F, GL11.GL_RED, GL11.GL_FLOAT, GL11.GL_NEAREST);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT1, GL11.GL_TEXTURE_2D, sceneCovTex, 0);
+            frontColorTex = createTex(w, h, GL30.GL_RGBA16F, GL11.GL_RGBA, GL11.GL_FLOAT, GL11.GL_NEAREST);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT2, GL11.GL_TEXTURE_2D, frontColorTex, 0);
+            frontTdTex = createTex(w, h, GL30.GL_RG16F, GL30.GL_RG, GL11.GL_FLOAT, GL11.GL_NEAREST);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT3, GL11.GL_TEXTURE_2D, frontTdTex, 0);
+            GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
             boolean ok1 = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
             worldDepthTex = createTex(w, h, GL14.GL_DEPTH_COMPONENT24, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_INT, GL11.GL_NEAREST);
             worldDepthFbo = GL30.glGenFramebuffers();
@@ -421,6 +478,9 @@ public final class PostProcessRenderer {
     private static void destroyFbos() {
         if (sceneColorTex != 0) { GL11.glDeleteTextures(sceneColorTex); sceneColorTex = 0; }
         if (sceneDepthTex != 0) { GL11.glDeleteTextures(sceneDepthTex); sceneDepthTex = 0; }
+        if (sceneCovTex != 0) { GL11.glDeleteTextures(sceneCovTex); sceneCovTex = 0; }
+        if (frontColorTex != 0) { GL11.glDeleteTextures(frontColorTex); frontColorTex = 0; }
+        if (frontTdTex != 0) { GL11.glDeleteTextures(frontTdTex); frontTdTex = 0; }
         if (worldDepthFbo != 0) { GL30.glDeleteFramebuffers(worldDepthFbo); worldDepthFbo = 0; }
         if (worldDepthTex != 0) { GL11.glDeleteTextures(worldDepthTex); worldDepthTex = 0; }
         if (sceneFbo != 0) { GL30.glDeleteFramebuffers(sceneFbo); sceneFbo = 0; }

@@ -49,7 +49,7 @@ public final class PhotonAtmosphere {
     private static float moonPhase = 0.0F, farDist = 256.0F, lightning = 0.0F;
     private static long lastNs = 0L;
 
-    private static final FloatBuffer CLEAR_BUF = BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer CLEAR_ZERO = BufferUtils.createFloatBuffer(4);
 
     private PhotonAtmosphere() {
     }
@@ -169,11 +169,8 @@ public final class PhotonAtmosphere {
     /** Limpa a cor da cena para preto antes do terreno: o ceu e desenhado no composite. */
     public static void clearSceneColor() {
         if (!active) return;
-        CLEAR_BUF.clear();
-        GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, CLEAR_BUF);
-        GL11.glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-        GL11.glClearColor(CLEAR_BUF.get(0), CLEAR_BUF.get(1), CLEAR_BUF.get(2), CLEAR_BUF.get(3));
+        // glClearBuffer: mesmo resultado sem ler/restaurar o clear color do vanilla (sync com o driver).
+        GL30.glClearBuffer(GL11.GL_COLOR, 0, CLEAR_ZERO);
     }
 
     /** Chuva/neve sem escrita de profundidade: viram sobreposicao do ceu no composite. */
