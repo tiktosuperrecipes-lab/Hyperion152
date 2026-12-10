@@ -1,8 +1,8 @@
 package com.hyperion.render.lod;
 
 import java.nio.IntBuffer;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockHalfSlab;
 import net.minecraft.block.BlockStairs;
@@ -13,7 +13,6 @@ import net.minecraft.util.Icon;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraft.world.chunk.Chunk;
-import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -21,7 +20,7 @@ import org.lwjgl.opengl.GL13;
 
 public final class LodExtractor {
 
-    private static final Map<Integer, Integer> BLOCK_COLOR_CACHE = new HashMap<Integer, Integer>();
+    private static final Map<Integer, Integer> BLOCK_COLOR_CACHE = new ConcurrentHashMap<Integer, Integer>();
     private static volatile int[] atlasPixels = null;
     private static volatile int atlasW = 0;
     private static volatile int atlasH = 0;
@@ -34,6 +33,11 @@ public final class LodExtractor {
         atlasW = 0;
         atlasH = 0;
         BLOCK_COLOR_CACHE.clear();
+    }
+
+    /** Sem as texturas do jogo as cores sairiam aproximadas. */
+    static boolean hasAtlas() {
+        return atlasPixels != null;
     }
 
     public static boolean ensureAtlasCache(Minecraft mc) {
@@ -82,67 +86,11 @@ public final class LodExtractor {
         if (world == null || chunk == null) {
             return null;
         }
-        ExtendedBlockStorage[] storages = chunk.getBlockStorageArray();
-        int topSection = 15;
-        while (topSection >= 0 && (storages[topSection] == null || storages[topSection].isEmpty())) {
-            topSection--;
-        }
-        if (topSection < 0) {
-            return null;
-        }
-
-        LodColumnData data = new LodColumnData(chunk.xPosition, chunk.zPosition);
-        byte[] biomeArray = chunk.getBiomeArray();
-        int baseX = chunk.xPosition << 4;
-        int baseZ = chunk.zPosition << 4;
-        int maxScanY = Math.min(255, (topSection << 4) + 15);
-        boolean anySolid = false;
-        ChunkSource src = new ChunkSource(storages);
-
-        for (int lz = 0; lz < 16; lz++) {
-            int wz = baseZ + lz;
-            for (int lx = 0; lx < 16; lx++) {
-                src.biome = resolveBiomeFast(world, biomeArray, (lz << 4) | lx, baseX + lx, wz);
-                if (LodColumnScanner.scan(src, lx, lz, maxScanY, data)) anySolid = true;
-            }
-        }
-        return anySolid ? data : null;
+        LodChunkSnapshot snap = LodChunkSnapshot.copyOf(world, chunk);
+        return snap == null ? null : snap.scan();
     }
 
-    /** Blocos de um chunk carregado; a cor usa o bioma da coluna atual. */
-    private static final class ChunkSource implements LodColumnScanner.Source {
-        private final ExtendedBlockStorage[] st;
-        BiomeGenBase biome;
-
-        ChunkSource(ExtendedBlockStorage[] st) { this.st = st; }
-
-        private ExtendedBlockStorage at(int y) {
-            return (y < 0 || y > 255) ? null : st[y >> 4];
-        }
-
-        @Override public boolean sectionEmpty(int sy) { return st[sy] == null || st[sy].isEmpty(); }
-
-        @Override public int id(int lx, int y, int lz) {
-            ExtendedBlockStorage e = at(y);
-            return e == null ? 0 : e.getExtBlockID(lx, y & 15, lz);
-        }
-
-        @Override public int meta(int lx, int y, int lz) {
-            ExtendedBlockStorage e = at(y);
-            return e == null ? 0 : e.getExtBlockMetadata(lx, y & 15, lz);
-        }
-
-        @Override public int sky(int lx, int y, int lz) {
-            ExtendedBlockStorage e = at(y);
-            return e == null ? 15 : e.getExtSkylightValue(lx, y & 15, lz);
-        }
-
-        @Override public int color(Block block, int id, int meta) {
-            return resolveBlockColor(block, id, meta, biome);
-        }
-    }
-
-    private static boolean[] ignored;
+    private static volatile boolean[] ignored;
 
     /** Blocos que o LOD trata como ar: plantas/decoracao e tudo que e vazado ou transparente (vidro, grade, cerca). */
     public static boolean isIgnoredSurfaceBlock(int id) {
@@ -202,29 +150,7 @@ public final class LodExtractor {
         }
     }
 
-    public static int getColorForIdMeta(int id, int meta) {
-        if (id <= 0 || id >= Block.blocksList.length) {
-            return paletteColor(id, meta);
-        }
-        Block block = Block.blocksList[id];
-        if (block == null) {
-            return paletteColor(id, meta);
-        }
-        return resolveBlockColor(block, id, meta, null);
-    }
-
-    private static BiomeGenBase resolveBiomeFast(World world, byte[] biomeArray, int idx, int wx, int wz) {
-        if (biomeArray != null) {
-            int bId = biomeArray[idx] & 0xFF;
-            if (bId < BiomeGenBase.biomeList.length) {
-                BiomeGenBase b = BiomeGenBase.biomeList[bId];
-                if (b != null) return b;
-            }
-        }
-        return world.getBiomeGenForCoords(wx, wz);
-    }
-
-    private static int resolveBlockColor(Block block, int id, int meta, BiomeGenBase biome) {
+    static int resolveBlockColor(Block block, int id, int meta, BiomeGenBase biome) {
         if (id == Block.glass.blockID) {
             return 0xA8C8D4;
         }
@@ -252,7 +178,10 @@ public final class LodExtractor {
             int wc = biome != null ? biome.getWaterColorMultiplier() : 0xFFFFFF;
             return blendDeepWater(multiplyRgb(base, wc));
         }
-        return base;
+        int tint = LodTint.of(block, id, meta, biome);
+        if (tint == 0xFFFFFF) return base;
+        int tinted = multiplyRgb(base, tint);
+        return block.blockMaterial == Material.leaves ? darken(tinted, 0.78F) : tinted;
     }
 
     private static int blendDeepWater(int rgb) {
@@ -327,7 +256,7 @@ public final class LodExtractor {
         }
     }
 
-    private static float[] LIN;
+    private static volatile float[] LIN;
 
     private static float[] linTable() {
         float[] t = LIN;

@@ -5,6 +5,7 @@ import java.util.logging.Logger;
 import com.hyperion.asm.patch.ChunkPatches;
 import com.hyperion.asm.patch.CpuPatches;
 import com.hyperion.asm.patch.RenderPatches;
+import com.hyperion.asm.patch.WorldGenPatches;
 import com.hyperion.asm.patch.ZoomPatches;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.core.HyperionStats;
@@ -31,6 +32,7 @@ public class HyperionTransformer implements IClassTransformer {
             if (HyperionConfig.enableChunkOpts) {
                 current = ChunkPatches.transform(name, transformedName, current);
             }
+            current = WorldGenPatches.transform(transformedName, current);
             current = RenderPatches.transform(name, transformedName, current);
             current = ZoomPatches.transform(name, transformedName, current);
 

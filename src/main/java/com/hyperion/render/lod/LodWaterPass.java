@@ -25,7 +25,6 @@ final class LodWaterPass {
     private static ShaderProgram shader;
     private static boolean tried = false;
     private static String status = "water: idle";
-    private static int drawnSectors, drawnVerts;
 
     private LodWaterPass() {
     }
@@ -48,7 +47,6 @@ final class LodWaterPass {
             status = "water: gbuffer unavailable";
             return;
         }
-        drawnSectors = 0; drawnVerts = 0;
         GL11.glEnable(GL11.GL_CULL_FACE);
 
         shader.bind();
@@ -71,33 +69,18 @@ final class LodWaterPass {
         shader.setUniform3f("u_CamPos", wrap256(camX), wrap256(camY), wrap256(camZ));
         RealChunkMask.apply(shader, LodRenderer.MASK_UNIT, camX, camZ);
 
-        draw(a, na, camX, camY, camZ);
-        draw(b, nb, camX, camY, camZ);
+        LodGroups.draw(shader, a, na, LodGroups.WATER, camX, camY, camZ);
+        LodGroups.draw(shader, b, nb, LodGroups.WATER, camX, camY, camZ);
 
         GL30.glBindVertexArray(0);
         GL20.glUseProgram(0);
         RealChunkMask.unbind(LodRenderer.MASK_UNIT);
         if (HyperionConfig.debugGlErrors) {
-            status = "water: sectors=" + drawnSectors + " verts=" + drawnVerts + " glErr=" + GL11.glGetError();
+            status = "water: glErr=" + GL11.glGetError();
         } else {
             status = "water: ok";
         }
         PostProcessRenderer.endLodWaterPass(SCENE_COLOR_UNIT, SCENE_DEPTH_UNIT);
-    }
-
-    private static void draw(LodSectors.SectorGpu[] list, int count, double camX, double camY, double camZ) {
-        for (int i = 0; i < count; i++) {
-            LodSectors.SectorGpu sec = list[i];
-            int n = sec.vertexCount - sec.waterStart;
-            if (n <= 0 || sec.vaoId == 0) continue;
-            shader.setUniform3f("u_RegionOffset",
-                    (float) ((double) (sec.sectorX << 6) - camX), (float) -camY,
-                    (float) ((double) (sec.sectorZ << 6) - camZ));
-            GL30.glBindVertexArray(sec.vaoId);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, sec.waterStart, n);
-            drawnSectors++;
-            drawnVerts += n;
-        }
     }
 
     static String debugInfo() {

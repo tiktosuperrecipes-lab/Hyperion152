@@ -240,9 +240,10 @@ final class LodColumnScanner {
         int id = src.id(lx, y, lz);
         if (id <= 0 || id >= Block.blocksList.length || LodExtractor.isIgnoredSurfaceBlock(id)) return null;
         if (id == Block.ice.blockID) {
-            // Gelo so e solido como lago congelado (sobre agua/gelo); em construcao (cupula) e vidro.
+            // Gelo so e solido como lago congelado (sobre agua, gelo ou o leito na margem rasa); em construcao e vidro.
             int below = src.id(lx, y - 1, lz);
-            if (below != id && !isWater(below)) return null;
+            Block bed = below > 0 && below < Block.blocksList.length ? Block.blocksList[below] : null;
+            if (below != id && !isWater(below) && (bed == null || !isNatural(bed, below))) return null;
         }
         return Block.blocksList[id];
     }

@@ -5,6 +5,11 @@ uniform sampler2D u_PhColors; // 8x1: sol, lua, luz direta, ceu ambiente, SH L1 
 uniform sampler3D u_LightVolume;    // cor da luz de bloco (BlockLightVolume): rgb sRGB * a, a = confianca
 uniform vec3 u_LightVolumeOrigin;   // canto minimo relativo a camera
 uniform int u_LightVolumeValid;
+uniform float u_LightVolumeSize;    // aresta do volume em blocos
+uniform sampler3D u_LightVolumeFar; // cascata grossa (mesmo formato)
+uniform vec3 u_LightVolumeFarOrigin;
+uniform float u_LightVolumeFarSize;
+uniform int u_LightVolumeFarValid;
 uniform int u_PhLinear;       // 1 = saida HDR linear para o pos-processamento
 
 #ifndef PH_EMISSION_SCALE
@@ -43,10 +48,20 @@ float ph_sun_fraction = 0.0;      // fracao da luz do sol/lua no ultimo ph_diffu
 float ph_emission_fraction = 0.0; // fracao da emissao no ultimo ph_diffuse
 
 void ph_sample_block_tint(vec3 rel_pos, vec3 N) {
-    if (u_LightVolumeValid != 1) return;
-    vec3 uvw = (rel_pos + N * 0.5 - u_LightVolumeOrigin) / 64.0;
-    if (clamp01(uvw) != uvw) return;
-    vec4 v = texture(u_LightVolume, uvw.xzy); // volume: x, depois z, depois y (BlockLightVolume)
+    vec3 p = rel_pos + N * 0.5;
+    vec4 v = vec4(0.0);
+    if (u_LightVolumeFarValid == 1) { // cascata grossa (2 blocos por celula) alem do volume fino
+        vec3 uf = (p - u_LightVolumeFarOrigin) / u_LightVolumeFarSize;
+        if (clamp01(uf) == uf) v = texture(u_LightVolumeFar, uf.xzy);
+    }
+    if (u_LightVolumeValid == 1) {
+        vec3 uvw = (p - u_LightVolumeOrigin) / u_LightVolumeSize;
+        if (clamp01(uvw) == uvw) {
+            vec3 e = min(uvw, 1.0 - uvw) * u_LightVolumeSize; // blocos ate a borda: transicao suave para o grosso
+            float w = u_LightVolumeFarValid == 1 ? clamp(min(e.x, min(e.y, e.z)) / 4.0, 0.0, 1.0) : 1.0;
+            v = mix(v, texture(u_LightVolume, uvw.xzy), w); // volume: x, depois z, depois y
+        }
+    }
     ph_block_tint = mix(ph_block_tint, v.rgb / max(v.a, 1e-3), v.a); // rgb pre-multiplicado pela confianca
 }
 

@@ -46,13 +46,18 @@ public final class LodMesher {
         }
     }
 
+    // Memoria de trabalho reaproveitada entre setores (menos GC): so a thread Hyperion-LodMesher usa.
+    private static final LodCells[] CELLS = new LodCells[17];
+    private static final IntList OUT = new IntList(65536), WATER = new IntList(16384);
+
     /** chunks6x6: o setor 4x4 em [1..4] e o anel de chunks vizinhos (podem ser null). */
     static Mesh buildSector(int sectorX, int sectorZ, LodColumnData[] chunks6x6, int step) {
         if (chunks6x6 == null) return null;
         if (step < 1) step = 1;
         if (step > 16) step = 16;
 
-        LodCells cells = new LodCells(step);
+        LodCells cells = CELLS[step];
+        if (cells == null) CELLS[step] = cells = new LodCells(step);
         int n = cells.n;
         boolean any = false;
         for (int gz = -1; gz <= n; gz++) {
@@ -65,8 +70,9 @@ public final class LodMesher {
         }
         if (!any) return null;
 
-        IntList out = new IntList(4096);
-        IntList water = new IntList(1024);
+        IntList out = OUT, water = WATER;
+        out.size = 0;
+        water.size = 0;
         float[] pieces = new float[6];
         boolean ao = step <= AO_MAX_STEP;
         boolean[] contact = new boolean[1];

@@ -14,6 +14,7 @@ public final class ObfMappings {
             "aab", "net.minecraft.world.World",
             "acj", "net.minecraft.world.chunk.storage.AnvilChunkLoader",
             "iy", "net.minecraft.world.gen.ChunkProviderServer",
+            "net.minecraft.world.gen.layer.IntCache",
             "iw", "net.minecraft.server.management.PlayerManager",
             "bfy", "net.minecraft.client.renderer.RenderGlobal",
             "bir", "net.minecraft.client.renderer.texture.TextureMap",

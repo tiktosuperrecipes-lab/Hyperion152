@@ -123,6 +123,10 @@ public final class ShaderPage {
                 "Fontes de luz tingem o ambiente com a própria cor (a lava ilumina em laranja, por exemplo).",
                 "Desligada: luz de blocos com cor única, um pouco mais leve.")
                 .requires(shaders));
+        p.add(new SliderOption("Alcance da luz colorida", IntValue.config("coloredLightRange"), 8, 64, 8,
+                SliderOption.suffix(" blocos"),
+                "Distância da câmera até onde a cor das fontes de luz é calculada. Mais alto pesa mais na CPU.", RELOAD)
+                .requires(shaders));
 
         p.group("Céu e nuvens");
         p.add(clouds);

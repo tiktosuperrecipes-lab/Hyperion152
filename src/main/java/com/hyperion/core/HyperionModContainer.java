@@ -15,9 +15,11 @@ import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
 import cpw.mods.fml.common.registry.TickRegistry;
 import cpw.mods.fml.relauncher.Side;
+import com.hyperion.render.lod.LodUpdates;
 
 public class HyperionModContainer extends DummyModContainer {
 
+    public static final String VERSION = "2.0.0";
     public static final Logger LOG = Logger.getLogger("Hyperion152");
 
     public HyperionModContainer() {
@@ -25,7 +27,7 @@ public class HyperionModContainer extends DummyModContainer {
         ModMetadata meta = getMetadata();
         meta.modId = "hyperion152";
         meta.name = "Hyperion 1.5.2";
-        meta.version = "1.2.0";
+        meta.version = VERSION;
         meta.authorList = Arrays.asList("Hyperion");
         meta.description = "OpenGL 3.3+, otimizacoes CPU/IA, Chunk IO assincrono e LODs para MC 1.5.2.";
     }
@@ -39,7 +41,7 @@ public class HyperionModContainer extends DummyModContainer {
     @Subscribe
     public void preInit(FMLPreInitializationEvent event) {
         HyperionConfig.loadEarly(HyperionCorePlugin.mcLocation);
-        LOG.log(Level.INFO, "[Hyperion152] PreInit concluido (runtimeDeobf=" + HyperionCorePlugin.runtimeDeobf + ")");
+        LOG.log(Level.INFO, "[Hyperion152] v" + VERSION + " PreInit concluido (runtimeDeobf=" + HyperionCorePlugin.runtimeDeobf + ")");
     }
 
     @Subscribe
@@ -49,12 +51,13 @@ public class HyperionModContainer extends DummyModContainer {
         if (FMLCommonHandler.instance().getSide() == Side.CLIENT) {
             TickRegistry.registerTickHandler(handler, Side.CLIENT);
             Zoom.register();
+            LodUpdates.register();
         }
     }
 
     @Subscribe
     public void postInit(FMLPostInitializationEvent event) {
-        LOG.log(Level.INFO, "[Hyperion152] Pronto. Modulos ativos: CPU="
+        LOG.log(Level.INFO, "[Hyperion152] v" + VERSION + " pronto. Modulos ativos: CPU="
                 + HyperionConfig.enableCpuOpts
                 + ", Chunks=" + HyperionConfig.enableChunkOpts
                 + ", GL=" + HyperionConfig.enableGlRenderer

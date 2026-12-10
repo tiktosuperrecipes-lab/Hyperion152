@@ -6,6 +6,7 @@ import java.util.Set;
 import com.hyperion.asm.patch.RenderHooks;
 import com.hyperion.render.gl.RegionBuffer;
 import com.hyperion.render.gl.TerrainRenderer;
+import com.hyperion.render.lod.LodGenerator;
 import com.hyperion.render.lod.LodRenderer;
 import net.minecraft.block.Block;
 import net.minecraft.command.CommandBase;
@@ -111,7 +112,7 @@ public class CommandHyperion extends CommandBase {
         double low1Fps = HyperionStats.getOnePercentLowFps();
         double srvMs = HyperionStats.getAvgServerTickMs();
 
-        msg(sender, EnumChatFormatting.AQUA + "=== Hyperion 1.5.2 Stats ===");
+        msg(sender, EnumChatFormatting.AQUA + "=== Hyperion " + HyperionModContainer.VERSION + " (MC 1.5.2) Stats ===");
         msg(sender, String.format(Locale.ENGLISH,
                 "FPS avg: %.1f (%.2f ms) | 1%% low: %.1f FPS | Server tick: %.2f ms",
                 avgFps, avgFrameMs, low1Fps, srvMs));
@@ -129,6 +130,7 @@ public class CommandHyperion extends CommandBase {
                 + " modFb=" + RegionBuffer.diagModBlocksCompiled
                 + "(" + RegionBuffer.diagLastModBlock + ")");
         msg(sender, "LOD: " + LodRenderer.getDebugInfo());
+        msg(sender, "Geracao distante: " + LodGenerator.status());
         msg(sender, "AI puladas: " + HyperionStats.entitiesAiSkipped.get()
                 + " | Async chunks: " + HyperionStats.asyncChunksLoaded.get()
                 + " | ASM classes: " + HyperionStats.asmPatchedClasses.get());

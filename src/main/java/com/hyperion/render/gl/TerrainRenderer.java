@@ -6,6 +6,8 @@ import java.util.Locale;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionStats;
+import com.hyperion.render.lod.LodOcclusion;
+import com.hyperion.render.lod.LodUpdates;
 import com.hyperion.render.lod.LodRenderer;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
@@ -53,7 +55,6 @@ public final class TerrainRenderer {
     private static boolean shadowReadyThisFrame = false;
 
     public static boolean isShadowReadyThisFrame() { return shadowReadyThisFrame; }
-    private static float lightVolX, lightVolY, lightVolZ;
     private static float lastWCamX, lastWCamY, lastWCamZ;
     private static double lastCamX, lastCamZ;
     private static final int REAL_MASK_UNIT = 12;
@@ -137,6 +138,7 @@ public final class TerrainRenderer {
     public static String inspectFallbackAt(int wx, int wy, int wz) { return TerrainWork.inspectFallbackAt(wx, wy, wz); }
     public static void markBlocksDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         TerrainWork.markBlocksDirty(minX, minY, minZ, maxX, maxY, maxZ);
+        LodUpdates.blocksChanged(minX, minZ, maxX, maxZ);
     }
 
     public static int renderPass(EntityLiving viewer, int pass, double partialTicks) {
@@ -213,9 +215,7 @@ public final class TerrainRenderer {
             PhotonLightColors.bindCloudShadow(7);
             if (pass == 0 && HyperionConfig.enableColoredLight) BlockLightVolume.update(world, camX, camY, camZ);
             BlockLightVolume.bind(8);
-            lightVolX = BlockLightVolume.originRelX(camX);
-            lightVolY = BlockLightVolume.originRelY(camY);
-            lightVolZ = BlockLightVolume.originRelZ(camZ);
+            BlockLightVolume.captureOrigin(camX, camY, camZ);
         }
         float wCamX = wrap256(camX), wCamY = wrap256(camY), wCamZ = wrap256(camZ);
         lastWCamX = wCamX; lastWCamY = wCamY; lastWCamZ = wCamZ;
@@ -249,6 +249,7 @@ public final class TerrainRenderer {
             }
             GL20.glUseProgram(0);
             GL30.glBindVertexArray(0);
+            LodOcclusion.test();
             GpuTimers.mark(GpuTimers.CUTOUT);
         } else if (visTransCount > 0 || LodRenderer.hasWaterThisFrame()) {
             ShaderProgram sh = useRich ? shWaterShader : opaqueShader;
@@ -393,9 +394,7 @@ public final class TerrainRenderer {
             sh.setUniform1f("u_FrameOffset", PostTemporal.frameOffset());
             RealChunkMask.applyFade(sh, REAL_MASK_UNIT, lastCamX, lastCamZ);
             sh.setUniform1i("u_Debug", DebugView.mode());
-            sh.setUniform1i("u_LightVolume", 8);
-            sh.setUniform1i("u_LightVolumeValid", HyperionConfig.enableColoredLight && BlockLightVolume.isValid() ? 1 : 0);
-            sh.setUniform3f("u_LightVolumeOrigin", lightVolX, lightVolY, lightVolZ);
+            BlockLightVolume.applyUniforms(sh, 8);
             sh.setUniform1f("u_ShadowDepthRange", ShadowRenderer.getDepthRangeBlocks());
             sh.setUniform3f("u_CloudShadowDir",
                     ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());

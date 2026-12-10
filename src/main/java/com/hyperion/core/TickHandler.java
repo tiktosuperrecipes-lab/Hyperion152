@@ -4,6 +4,7 @@ import java.util.EnumSet;
 import cpw.mods.fml.common.ITickHandler;
 import cpw.mods.fml.common.TickType;
 import com.hyperion.render.gl.GpuTimers;
+import com.hyperion.render.lod.LodGenerator;
 
 public class TickHandler implements ITickHandler {
 
@@ -33,6 +34,7 @@ public class TickHandler implements ITickHandler {
         }
         if (type.contains(TickType.SERVER)) {
             HyperionStats.onServerTickEnd();
+            if (HyperionConfig.lodGenMode != 0) LodGenerator.serverTick();
         }
         if (type.contains(TickType.CLIENT)) {
             CpuTimers.clientTickEnd();

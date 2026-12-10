@@ -2,8 +2,6 @@ package com.hyperion.render.lod;
 
 import java.nio.FloatBuffer;
 import java.util.Arrays;
-import java.util.Iterator;
-import java.util.Map;
 import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.core.HyperionStats;
@@ -64,6 +62,7 @@ public final class LodRenderer {
         LodSectors.reset();
         LodExtractor.invalidateAtlasCache();
         LodStorage.flushAll();
+        LodStorage.forgetSavedTimes();
         lastWorld = null;
         lastDim = Integer.MIN_VALUE;
     }
@@ -154,33 +153,46 @@ public final class LodRenderer {
         float nearLimitSq = fadeNearEnd * fadeNearEnd;
 
         int opCount = 0, nearCount = 0;
-        Iterator<Map.Entry<Long, LodSectors.SectorGpu>> it = LodSectors.sectors().entrySet().iterator();
-        while (it.hasNext()) {
-            LodSectors.SectorGpu sec = it.next().getValue();
-            if (sec.vertexCount <= 0 || sec.vaoId == 0) continue;
-            float minX = (float) ((double) (sec.sectorX << 6) - camX);
-            float minZ = (float) ((double) (sec.sectorZ << 6) - camZ);
-            float farX = Math.max(Math.abs(minX), Math.abs(minX + 64.0F));
-            float farZ = Math.max(Math.abs(minZ), Math.abs(minZ + 64.0F));
-            if (masked ? fullyReal(sec) : farX * farX + farZ * farZ < fadeStartSq) continue;
+        LodOcclusion.beginFrame(MV_ARR, camX, camY, camZ);
+        LodGroups.Group[] groups = LodGroups.nearFirst(camCx, camCz);
+        for (int gi = 0; gi < groups.length; gi++) {
+            LodGroups.Group g = groups[gi];
+            float gMinX = (float) (g.gx * 256.0D - camX), gMinZ = (float) (g.gz * 256.0D - camZ);
+            float gMinY = (float) (g.minY - camY), gMaxY = (float) (g.maxY - camY);
+            if (!isBoxVisible(gMinX, gMinY, gMaxY, gMinZ, LodGroups.SIZE)) {
+                LodOcclusion.outOfView(g);
+                continue;
+            }
+            boolean whole = isBoxInside(gMinX, gMinY, gMaxY, gMinZ, LodGroups.SIZE);
+            if (LodOcclusion.isHidden(g, whole)) continue;
 
-            float minY = (float) ((double) sec.minY - camY);
-            float maxY = (float) ((double) sec.maxY - camY);
-            if (!isSectorVisible(minX, minY, maxY, minZ)) continue;
+            for (int si = 0; si < 16; si++) {
+                LodSectors.SectorGpu sec = g.sectors[si];
+                if (sec == null || sec.vertexCount <= 0) continue;
+                float minX = (float) ((double) (sec.sectorX << 6) - camX);
+                float minZ = (float) ((double) (sec.sectorZ << 6) - camZ);
+                float farX = Math.max(Math.abs(minX), Math.abs(minX + 64.0F));
+                float farZ = Math.max(Math.abs(minZ), Math.abs(minZ + 64.0F));
+                if (masked ? fullyReal(sec) : farX * farX + farZ * farZ < fadeStartSq) continue;
+                if (!whole && !isBoxVisible(minX, (float) (sec.minY - camY), (float) (sec.maxY - camY), minZ, 64.0F)) {
+                    continue;
+                }
 
-            float cx = minX < 0.0F ? (minX + 64.0F < 0.0F ? minX + 64.0F : 0.0F) : minX;
-            float cz = minZ < 0.0F ? (minZ + 64.0F < 0.0F ? minZ + 64.0F : 0.0F) : minZ;
-            if (!masked && cx * cx + cz * cz <= nearLimitSq) {
-                if (nearCount >= nearSectors.length) nearSectors = Arrays.copyOf(nearSectors, nearSectors.length << 1);
-                nearSectors[nearCount++] = sec;
-            } else {
-                if (opCount >= opaqueSectors.length) opaqueSectors = Arrays.copyOf(opaqueSectors, opaqueSectors.length << 1);
-                opaqueSectors[opCount++] = sec;
+                float cx = minX < 0.0F ? (minX + 64.0F < 0.0F ? minX + 64.0F : 0.0F) : minX;
+                float cz = minZ < 0.0F ? (minZ + 64.0F < 0.0F ? minZ + 64.0F : 0.0F) : minZ;
+                if (!masked && cx * cx + cz * cz <= nearLimitSq) {
+                    if (nearCount >= nearSectors.length) nearSectors = Arrays.copyOf(nearSectors, nearSectors.length << 1);
+                    nearSectors[nearCount++] = sec;
+                } else {
+                    if (opCount >= opaqueSectors.length) opaqueSectors = Arrays.copyOf(opaqueSectors, opaqueSectors.length << 1);
+                    opaqueSectors[opCount++] = sec;
+                }
             }
         }
 
         if (opCount == 0 && nearCount == 0) {
-            frameInfo = "nothing visible";
+            frameInfo = "nothing visible " + LodOcclusion.debug();
+            RealChunkMask.setLodDrawn(masked && LodOcclusion.hiddenCount() > 0);
             HyperionStats.lastLodDrawn = 0;
             return false;
         }
@@ -266,7 +278,7 @@ public final class LodRenderer {
         GL20.glUseProgram(0);
         RealChunkMask.unbind(MASK_UNIT);
         GL11.glEnable(GL11.GL_ALPHA_TEST);
-        frameInfo = "op=" + opCount + " near=" + nearCount + " mask=" + (masked ? 1 : 0)
+        frameInfo = "op=" + opCount + " near=" + nearCount + " " + LodOcclusion.debug() + " mask=" + (masked ? 1 : 0)
                 + " deferWater=" + (deferWater ? 1 : 0) + " rich=" + (useRich ? 1 : 0) + " enc=" + (encodeDist ? 1 : 0);
         if (!HyperionConfig.enableGlRenderer) mc.entityRenderer.disableLightmap(partialTicks);
 
@@ -374,17 +386,7 @@ public final class LodRenderer {
 
     private static void drawList(ShaderProgram sh, LodSectors.SectorGpu[] list, int count,
             double camX, double camY, double camZ) {
-        for (int i = 0; i < count; i++) {
-            LodSectors.SectorGpu sec = list[i];
-            float offX = (float) ((double) (sec.sectorX << 6) - camX);
-            float offY = (float) (-camY);
-            float offZ = (float) ((double) (sec.sectorZ << 6) - camZ);
-            sh.setUniform3f("u_RegionOffset", offX, offY, offZ);
-            int n = drawOpaqueOnly ? sec.waterStart : sec.vertexCount;
-            if (n <= 0) continue;
-            GL30.glBindVertexArray(sec.vaoId);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, n);
-        }
+        LodGroups.draw(sh, list, count, drawOpaqueOnly ? LodGroups.OPAQUE : LodGroups.ALL, camX, camY, camZ);
     }
 
     private static void buildFrustum() {
@@ -411,11 +413,22 @@ public final class LodRenderer {
         }
     }
 
-    private static boolean isSectorVisible(float minX, float minY, float maxY, float minZ) {
-        float maxX = minX + 64.0F, maxZ = minZ + 64.0F;
+    private static boolean isBoxVisible(float minX, float minY, float maxY, float minZ, float size) {
+        float maxX = minX + size, maxZ = minZ + size;
         for (int p = 0; p < 6; p++) {
             float a = FRUSTUM[p][0], b = FRUSTUM[p][1], c = FRUSTUM[p][2], d = FRUSTUM[p][3];
             float px = a >= 0.0F ? maxX : minX, py = b >= 0.0F ? maxY : minY, pz = c >= 0.0F ? maxZ : minZ;
+            if (a * px + b * py + c * pz + d < 0.0F) return false;
+        }
+        return true;
+    }
+
+    /** Inteira dentro dos quatro lados da tela. */
+    private static boolean isBoxInside(float minX, float minY, float maxY, float minZ, float size) {
+        float maxX = minX + size, maxZ = minZ + size;
+        for (int p = 0; p < 4; p++) {
+            float a = FRUSTUM[p][0], b = FRUSTUM[p][1], c = FRUSTUM[p][2], d = FRUSTUM[p][3];
+            float px = a >= 0.0F ? minX : maxX, py = b >= 0.0F ? minY : maxY, pz = c >= 0.0F ? minZ : maxZ;
             if (a * px + b * py + c * pz + d < 0.0F) return false;
         }
         return true;

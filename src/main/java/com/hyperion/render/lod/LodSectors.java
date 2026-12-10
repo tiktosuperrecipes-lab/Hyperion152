@@ -1,6 +1,5 @@
 package com.hyperion.render.lod;
 
-import java.nio.IntBuffer;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -11,28 +10,25 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionConfig;
-import com.hyperion.render.gl.TerrainRenderer;
 import com.hyperion.util.LongHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.World;
-import net.minecraft.world.chunk.Chunk;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
 
 final class LodSectors {
 
-    private static final int MAX_EXTRACTS_PER_FRAME = 4;
-    private static final long EXTRACT_BUDGET_NS = 400000L;
+    static final long NO_SECTOR = Long.MIN_VALUE;
     private static final int MAX_IN_FLIGHT_TASKS = 4;
     private static final int MAX_UPLOADS_PER_FRAME = 4;
+    /** Depois de passar disto (1 MB) o resto das malhas prontas fica para o proximo quadro. */
+    private static final int MAX_UPLOAD_INTS = 1 << 18;
 
     private static final Map<Long, SectorGpu> SECTORS = new HashMap<Long, SectorGpu>();
     // Chaves long sem boxing (rodam toda vez que a camera cruza chunk/setor).
-    private static final LongHashSet EXTRACTED_CHUNKS = new LongHashSet(4096);
     private static final LongHashSet DIRTY_SECTORS = new LongHashSet(256);
+    /** Malhas prontas com algum chunk mudado: refeitas juntas, no maximo uma vez por REFRESH_NS. */
+    private static final LongHashSet STALE_SECTORS = new LongHashSet(256);
+    private static final long REFRESH_NS = 1000000000L;
+    private static long staleSince = 0L;
     private static final LongHashSet QUEUED_SECTORS = new LongHashSet(64);
     private static final LongHashSet EMPTY_SECTORS = new LongHashSet(1024);
     /** Setores com malha (vertexCount > 0): hasMesh sem boxing (RealChunkMask consulta 4096 celulas). */
@@ -42,34 +38,34 @@ final class LodSectors {
             new ConcurrentLinkedQueue<SectorMeshResult>();
     private static final AtomicInteger IN_FLIGHT = new AtomicInteger(0);
 
+    private static final ConcurrentLinkedQueue<long[]> CHANGED_CHUNKS = new ConcurrentLinkedQueue<long[]>();
+
     private static ExecutorService meshPool;
-    private static int lastExtCamCx = Integer.MIN_VALUE, lastExtCamCz = Integer.MIN_VALUE;
-    private static int extCooldown = 0;
     private static int lastSchedSx = Integer.MIN_VALUE, lastSchedSz = Integer.MIN_VALUE, lastSchedMaxSec = -1;
     private static int lastEvictSx = Integer.MIN_VALUE, lastEvictSz = Integer.MIN_VALUE;
     private static boolean schedUpToDate = false;
     private static int schedCooldown = 0;
     private static int realEdge = 128, lastSchedRealEdge = -1;
 
-    private static IntBuffer uploadBuf = BufferUtils.createIntBuffer(32768);
-
     private LodSectors() {
     }
 
     static void tick(World world, int camCx, int camCz) {
-        if (!TerrainRenderer.wasBusyThisFrame()) {
-            extractNearbyChunks(world, camCx, camCz);
-        }
+        LodUpdates.tick(world, camCx, camCz);
+        LodGenerator.tick(world, camCx, camCz);
+        applyChanges();
+        releaseStale();
         uploadCompletedSectors();
         scheduleSectors(camCx, camCz);
         evictFar(camCx, camCz);
     }
 
     static void reset() {
-        for (SectorGpu s : SECTORS.values()) s.destroy();
-        SECTORS.clear(); coverVersion++; EXTRACTED_CHUNKS.clear(); DIRTY_SECTORS.clear();
+        LodGenerator.reset();
+        LodUpdates.reset();
+        LodGroups.clear();
+        SECTORS.clear(); coverVersion++; CHANGED_CHUNKS.clear(); DIRTY_SECTORS.clear(); STALE_SECTORS.clear();
         QUEUED_SECTORS.clear(); EMPTY_SECTORS.clear(); MESHED_SECTORS.clear(); BUILT_QUEUE.clear();
-        lastExtCamCx = Integer.MIN_VALUE; lastExtCamCz = Integer.MIN_VALUE;
         lastSchedSx = Integer.MIN_VALUE; lastSchedSz = Integer.MIN_VALUE; lastSchedMaxSec = -1;
         lastEvictSx = Integer.MIN_VALUE; lastEvictSz = Integer.MIN_VALUE;
         schedUpToDate = false;
@@ -83,63 +79,57 @@ final class LodSectors {
     static boolean hasMesh(int sx, int sz) {
         return MESHED_SECTORS.contains(pack2(sx, sz));
     }
-    static Map<Long, SectorGpu> sectors() { return SECTORS; }
 
     static String debug() {
-        return "sec=" + SECTORS.size() + ", ext=" + EXTRACTED_CHUNKS.size()
+        return "sec=" + SECTORS.size() + ", " + LodUpdates.debug()
                 + ", dirty=" + DIRTY_SECTORS.size() + ", empty=" + EMPTY_SECTORS.size()
                 + ", q=" + QUEUED_SECTORS.size() + ", run=" + IN_FLIGHT.get();
     }
 
-    private static void extractNearbyChunks(World world, int camCx, int camCz) {
-        boolean moved = (camCx != lastExtCamCx || camCz != lastExtCamCz);
-        if (!moved && (++extCooldown & 15) != 0) return;
-        lastExtCamCx = camCx; lastExtCamCz = camCz;
-
-        long start = System.nanoTime();
-        int[] count = new int[1];
-        for (int r = 0; r <= 14 && count[0] < MAX_EXTRACTS_PER_FRAME; r++) {
-            if ((System.nanoTime() - start) > EXTRACT_BUDGET_NS) return;
-            if (r == 0) { tryExtractChunk(world, camCx, camCz, count); continue; }
-            for (int dx = -r; dx <= r && count[0] < MAX_EXTRACTS_PER_FRAME; dx++) {
-                if ((System.nanoTime() - start) > EXTRACT_BUDGET_NS) return;
-                tryExtractChunk(world, camCx + dx, camCz - r, count);
-                if (count[0] < MAX_EXTRACTS_PER_FRAME) tryExtractChunk(world, camCx + dx, camCz + r, count);
-            }
-            for (int dz = -r + 1; dz <= r - 1 && count[0] < MAX_EXTRACTS_PER_FRAME; dz++) {
-                if ((System.nanoTime() - start) > EXTRACT_BUDGET_NS) return;
-                tryExtractChunk(world, camCx - r, camCz + dz, count);
-                if (count[0] < MAX_EXTRACTS_PER_FRAME) tryExtractChunk(world, camCx + r, camCz + dz, count);
-            }
-        }
+    /** Qualquer thread: a coluna guardada mudou. reader: setor que ja vai usar o dado novo, ou NO_SECTOR. */
+    static void notifyChanged(int cx, int cz, long reader) {
+        CHANGED_CHUNKS.offer(new long[] { pack2(cx, cz), reader });
     }
 
-    private static void tryExtractChunk(World world, int cx, int cz, int[] count) {
-        long key = pack2(cx, cz);
-        if (EXTRACTED_CHUNKS.contains(key)) return;
-        if (!world.blockExists(cx << 4, 64, cz << 4)) return;
-        Chunk chunk = world.getChunkFromChunkCoords(cx, cz);
-        if (chunk == null) return;
-        LodColumnData col = LodExtractor.extractFromChunk(world, chunk);
-        if (col != null) {
-            EXTRACTED_CHUNKS.add(key);
-            LodStorage.put(col);
-            long sKey = pack2(cx >> 2, cz >> 2);
-            EMPTY_SECTORS.remove(sKey);
-            DIRTY_SECTORS.add(sKey);
+    private static void applyChanges() {
+        long[] c;
+        while ((c = CHANGED_CHUNKS.poll()) != null) {
+            int cx = (int) (c[0] >> 32), cz = (int) c[0], sx = cx >> 2, sz = cz >> 2;
+            if (EMPTY_SECTORS.remove(pack2(sx, sz))) schedUpToDate = false;
+            markStaleIfBuilt(sx, sz, c[1]);
             // A malha usa 1 celula do setor vizinho: chunk de borda tambem suja o vizinho.
-            if ((cx & 3) == 0) markDirtyIfBuilt((cx >> 2) - 1, cz >> 2);
-            if ((cx & 3) == 3) markDirtyIfBuilt((cx >> 2) + 1, cz >> 2);
-            if ((cz & 3) == 0) markDirtyIfBuilt(cx >> 2, (cz >> 2) - 1);
-            if ((cz & 3) == 3) markDirtyIfBuilt(cx >> 2, (cz >> 2) + 1);
-            schedUpToDate = false;
-            count[0]++;
+            if ((cx & 3) == 0) markStaleIfBuilt(sx - 1, sz, c[1]);
+            if ((cx & 3) == 3) markStaleIfBuilt(sx + 1, sz, c[1]);
+            if ((cz & 3) == 0) markStaleIfBuilt(sx, sz - 1, c[1]);
+            if ((cz & 3) == 3) markStaleIfBuilt(sx, sz + 1, c[1]);
         }
     }
 
-    private static void markDirtyIfBuilt(int sx, int sz) {
+    private static void releaseStale() {
+        if (STALE_SECTORS.isEmpty() || System.nanoTime() - staleSince < REFRESH_NS) return;
+        for (int slot = STALE_SECTORS.nextSlot(0); slot >= 0; slot = STALE_SECTORS.nextSlot(slot + 1)) {
+            DIRTY_SECTORS.add(STALE_SECTORS.keyAt(slot));
+        }
+        STALE_SECTORS.clear();
+    }
+
+    /** Um setor recebeu terreno gerado: refaz a malha dele e dos vizinhos que usam sua borda. */
+    static void onGenerated(int sx, int sz) {
+        long sKey = pack2(sx, sz);
+        EMPTY_SECTORS.remove(sKey);
+        DIRTY_SECTORS.add(sKey);
+        markStaleIfBuilt(sx - 1, sz, NO_SECTOR);
+        markStaleIfBuilt(sx + 1, sz, NO_SECTOR);
+        markStaleIfBuilt(sx, sz - 1, NO_SECTOR);
+        markStaleIfBuilt(sx, sz + 1, NO_SECTOR);
+    }
+
+    private static void markStaleIfBuilt(int sx, int sz, long reader) {
         long k = pack2(sx, sz);
-        if (SECTORS.containsKey(Long.valueOf(k))) DIRTY_SECTORS.add(k);
+        if (k != reader && (QUEUED_SECTORS.contains(k) || SECTORS.containsKey(Long.valueOf(k)))) {
+            if (STALE_SECTORS.isEmpty()) staleSince = System.nanoTime();
+            STALE_SECTORS.add(k);
+        }
     }
 
     private static void scheduleSectors(int camCx, int camCz) {
@@ -187,7 +177,8 @@ final class LodSectors {
                 if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS) tryScheduleSector(camSx + r, camSz + dz, camCx, camCz);
             }
         }
-        if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS && DIRTY_SECTORS.isEmpty()) schedUpToDate = true;
+        // Os sujos tem a propria fila acima: nao precisam desta varredura em todo quadro.
+        if (IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS) schedUpToDate = true;
     }
 
     private static void tryScheduleSector(int sx, int sz, int camCx, int camCz) {
@@ -205,7 +196,7 @@ final class LodSectors {
      * Passo pela distancia alem da borda dos chunks reais: detalhe total logo depois da borda.
      * Setores inteiramente escondidos sob os chunks reais ficam no passo mais barato.
      */
-    private static int stepFor(int sx, int sz, int camCx, int camCz) {
+    static int stepFor(int sx, int sz, int camCx, int camCz) {
         float cx = (camCx << 4) + 8.0F, cz = (camCz << 4) + 8.0F;
         float x0 = (sx << 6) - cx, x1 = x0 + 64.0F, z0 = (sz << 6) - cz, z1 = z0 + 64.0F;
         float nx = x0 > 0.0F ? x0 : (x1 < 0.0F ? -x1 : 0.0F);
@@ -223,6 +214,7 @@ final class LodSectors {
 
     private static void submitSectorTask(final int sx, final int sz, final int fStep, final long sKey) {
         IN_FLIGHT.incrementAndGet();
+        STALE_SECTORS.remove(sKey); // a malha ja vai ler os dados novos
         getMeshPool().submit(new Runnable() {
             @Override
             public void run() {
@@ -235,7 +227,7 @@ final class LodSectors {
                         for (int lx = -1; lx <= 4; lx++) {
                             boolean inner = lx >= 0 && lx < 4 && lz >= 0 && lz < 4;
                             if (!inner && (lx < 0 || lx > 3) && (lz < 0 || lz > 3)) continue;
-                            LodColumnData c = LodStorage.get(baseCx + lx, baseCz + lz);
+                            LodColumnData c = LodStorage.get(baseCx + lx, baseCz + lz, sKey);
                             grid[(lz + 1) * 6 + (lx + 1)] = c;
                             if (inner && c != null) any = true;
                         }
@@ -251,9 +243,9 @@ final class LodSectors {
     }
 
     private static void uploadCompletedSectors() {
-        int uploads = 0;
+        int uploads = 0, ints = 0;
         SectorMeshResult res;
-        while (uploads < MAX_UPLOADS_PER_FRAME && (res = BUILT_QUEUE.poll()) != null) {
+        while (uploads < MAX_UPLOADS_PER_FRAME && ints < MAX_UPLOAD_INTS && (res = BUILT_QUEUE.poll()) != null) {
             QUEUED_SECTORS.remove(res.sKey);
             if (res.verts == null || res.verts.length == 0) {
                 EMPTY_SECTORS.add(res.sKey);
@@ -264,7 +256,12 @@ final class LodSectors {
             SectorGpu sec = SECTORS.get(boxed);
             if (sec == null) { sec = new SectorGpu(res.sx, res.sz); SECTORS.put(boxed, sec); }
             boolean had = sec.vertexCount > 0;
-            sec.upload(res.step, res.verts, res.waterStart);
+            sec.step = res.step;
+            sec.waterStart = res.waterStart;
+            sec.minY = res.minY;
+            sec.maxY = res.maxY;
+            LodGroups.upload(sec, res.verts);
+            ints += res.verts.length;
             if (had != sec.vertexCount > 0) {
                 coverVersion++;
                 if (sec.vertexCount > 0) MESHED_SECTORS.add(res.sKey); else MESHED_SECTORS.remove(res.sKey);
@@ -279,12 +276,20 @@ final class LodSectors {
         if (camSx == lastEvictSx && camSz == lastEvictSz) return;
         lastEvictSx = camSx; lastEvictSz = camSz;
         int maxSecDist = (HyperionConfig.lodDistanceChunks >> 2) + 2;
+        for (int slot = DIRTY_SECTORS.nextSlot(0); slot >= 0;) { // gerados que sairam do alcance antes de ter malha
+            long k = DIRTY_SECTORS.keyAt(slot);
+            boolean far = Math.abs((int) (k >> 32) - camSx) > maxSecDist || Math.abs((int) k - camSz) > maxSecDist;
+            if (far) DIRTY_SECTORS.remove(k);
+            slot = DIRTY_SECTORS.nextSlot(far ? slot : slot + 1);
+        }
         Iterator<Map.Entry<Long, SectorGpu>> it = SECTORS.entrySet().iterator();
         while (it.hasNext()) {
             SectorGpu sec = it.next().getValue();
             if (Math.abs(sec.sectorX - camSx) > maxSecDist || Math.abs(sec.sectorZ - camSz) > maxSecDist) {
                 MESHED_SECTORS.remove(pack2(sec.sectorX, sec.sectorZ));
-                sec.destroy();
+                STALE_SECTORS.remove(pack2(sec.sectorX, sec.sectorZ));
+                DIRTY_SECTORS.remove(pack2(sec.sectorX, sec.sectorZ)); // ao voltar a malha e refeita do zero
+                LodGroups.remove(sec);
                 it.remove();
                 coverVersion++;
             }
@@ -306,62 +311,37 @@ final class LodSectors {
         return meshPool;
     }
 
-    private static long pack2(int x, int z) { return (((long) x) << 32) | (z & 0xFFFFFFFFL); }
+    static long pack2(int x, int z) { return (((long) x) << 32) | (z & 0xFFFFFFFFL); }
 
     static final class SectorMeshResult {
         final int sx, sz, step, waterStart; final int[] verts; final long sKey;
+        float minY = 256.0F, maxY = 0.0F;
+
+        /** Na thread da malha: passa os vertices para a origem do grupo (4x4 setores) e mede a altura. */
         SectorMeshResult(int sx, int sz, int step, int[] verts, int waterStart, long sKey) {
             this.sx = sx; this.sz = sz; this.step = step; this.verts = verts; this.waterStart = waterStart; this.sKey = sKey;
+            if (verts == null) return;
+            float ox = (sx & 3) << 6, oz = (sz & 3) << 6;
+            for (int i = 0; i < verts.length; i += LodMesher.INTS_PER_VERTEX) {
+                float y = Float.intBitsToFloat(verts[i + 1]);
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+                verts[i] = Float.floatToRawIntBits(Float.intBitsToFloat(verts[i]) + ox);
+                verts[i + 2] = Float.floatToRawIntBits(Float.intBitsToFloat(verts[i + 2]) + oz);
+            }
+            if (maxY <= minY) maxY = minY + 1.0F;
         }
     }
 
     static final class SectorGpu {
         final int sectorX, sectorZ;
         /** Vertices opacos em [0, waterStart); superficies de agua em [waterStart, vertexCount). */
-        int step = 0, vaoId = 0, vboId = 0, vertexCount = 0, waterStart = 0;
+        int step = 0, vertexCount = 0, waterStart = 0;
         float minY = 0.0F, maxY = 256.0F;
+        /** Lugar no buffer do grupo, em vertices. */
+        LodGroups.Group group = null;
+        int first = 0, slotSize = 0;
 
         SectorGpu(int sx, int sz) { this.sectorX = sx; this.sectorZ = sz; }
-
-        void upload(int newStep, int[] verts, int newWaterStart) {
-            this.step = newStep;
-            if (verts == null || verts.length == 0) { this.vertexCount = 0; this.waterStart = 0; return; }
-            this.waterStart = newWaterStart;
-            float lo = 256.0F, hi = 0.0F;
-            for (int i = 1; i < verts.length; i += LodMesher.INTS_PER_VERTEX) {
-                float y = Float.intBitsToFloat(verts[i]);
-                if (y < lo) lo = y;
-                if (y > hi) hi = y;
-            }
-            this.minY = lo;
-            this.maxY = hi > lo ? hi : lo + 1.0F;
-
-            if (vaoId == 0) {
-                vaoId = GL30.glGenVertexArrays();
-                vboId = GL15.glGenBuffers();
-                GL30.glBindVertexArray(vaoId);
-                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vboId);
-                GL20.glEnableVertexAttribArray(0);
-                GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, 16, 0L);
-                GL20.glEnableVertexAttribArray(1);
-                GL20.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, 16, 12L);
-                GL30.glBindVertexArray(0);
-            }
-            if (uploadBuf.capacity() < verts.length) {
-                uploadBuf = BufferUtils.createIntBuffer(Math.max(uploadBuf.capacity() << 1, verts.length));
-            }
-            uploadBuf.clear(); uploadBuf.put(verts); uploadBuf.flip();
-            this.vertexCount = verts.length / LodMesher.INTS_PER_VERTEX;
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vboId);
-            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, uploadBuf, GL15.GL_STATIC_DRAW);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-        }
-
-        void destroy() {
-            if (vboId != 0) { GL15.glDeleteBuffers(vboId); vboId = 0; }
-            if (vaoId != 0) { GL30.glDeleteVertexArrays(vaoId); vaoId = 0; }
-            vertexCount = 0;
-            waterStart = 0;
-        }
     }
 }

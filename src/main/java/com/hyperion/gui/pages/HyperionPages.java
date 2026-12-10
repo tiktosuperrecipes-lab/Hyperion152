@@ -119,6 +119,34 @@ public final class HyperionPages {
                 SliderOption.suffix(" chunks"),
                 "Até onde o terreno distante é desenhado.", "Impacto no desempenho: médio.")
                 .requires(lod));
+        p.add(CycleOption.toggle("Ocultar terreno tapado", IntValue.config("enableLodOcclusion"),
+                "Não desenha o terreno distante escondido atrás de paredes, morros e cavernas.",
+                "Vidro, água e folhas com furos continuam mostrando o que há atrás.",
+                "Desligue se o terreno distante piscar ao sair de trás de algo.")
+                .requires(lod));
+        p.add(CycleOption.toggle("Depurar oclusão", IntValue.config("enableLodOcclusionDebug"),
+                "Mostra a caixa de cada grupo do terreno distante através das paredes.",
+                "Verde: desenhado. Amarelo: tapado há pouco. Vermelho: oculto.")
+                .requires(lod));
+        final Option gen = new CycleOption("Geração distante", IntValue.config("lodGenMode", new Runnable() {
+                    public void run() { LodRenderer.reset(); }
+                }), new String[] { "§cDesligada", "Surface", "Features" },
+                "Preenche o terreno distante que ainda não foi explorado, em segundo plano.",
+                "Desligada: mostra só os chunks que já existem no mundo.",
+                "Surface: só relevo, biomas e água; não grava chunks no mundo. O mais leve.",
+                "Features: o mesmo, mais árvores até o alcance escolhido abaixo.",
+                "Só funciona em mundos locais (um jogador).")
+                .requires(lod);
+        p.add(gen);
+        p.add(new SliderOption("Alcance das árvores", IntValue.config("lodFeaturesRange", new Runnable() {
+                    public void run() { LodRenderer.reset(); }
+                }), 16, 96, 8, SliderOption.suffix(" chunks"),
+                "Features: até onde as árvores são geradas; além disso, só o relevo.",
+                "48 cobre a área em que o terreno distante ainda mostra árvores com nitidez.",
+                "As posições são aproximadas até o chunk real carregar.")
+                .requires(gen).visibleIf(new Option.Condition() {
+                    public boolean test() { return gen.pending() == 2; }
+                }));
         p.add(new ActionOption("Cache do terreno distante", "Apagar", new ActionOption.Action() {
             public String run() { return "§aApagado (" + LodRenderer.clearCache() + " arq.)"; }
         }, "Apaga os dados salvos do terreno distante; eles são gerados de novo ao explorar.",
