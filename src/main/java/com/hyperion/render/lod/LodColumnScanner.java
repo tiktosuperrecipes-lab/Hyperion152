@@ -28,6 +28,10 @@ final class LodColumnScanner {
     private static final int OPEN_SKY = 2;
     /** Profundidade maxima procurada para o fundo de uma camada suspensa. */
     private static final int MAX_LAYER_DEPTH = 64;
+    /** Sem luz do ceu valida: espessura maxima de uma camada de construcao sobre um vao. */
+    private static final int MAX_UNLIT_LAYER = 32;
+    /** Casca do tronco sob a copa. */
+    private static final float TRUNK_SHADE = 0.6F;
 
     private LodColumnScanner() {
     }
@@ -39,7 +43,10 @@ final class LodColumnScanner {
         if (y < 0) return false;
 
         int id = src.id(lx, y, lz);
-        int sky = src.sky(lx, y + 1, lz);
+        // Acima do topo a luz do ceu e sempre alta; se nao for, o chunk (mapa editado/.mca) nao tem luz calculada.
+        int rawSky = src.sky(lx, y + 1, lz);
+        boolean lit = rawSky >= 8;
+        int sky = lit ? rawSky : 15;
         int cover = -1;
         if (id == Block.snow.blockID) {
             // Neve fina: so cobre o bloco de baixo (cor do topo), sem subir 1 bloco inteiro.
@@ -59,7 +66,7 @@ final class LodColumnScanner {
         out.flags[idx] = 0;
 
         if (isWater(id)) {
-            scanWater(src, lx, lz, y, color, out, idx);
+            scanWater(src, lx, lz, y, color, out, idx, lit);
             return true;
         }
 
@@ -88,7 +95,8 @@ final class LodColumnScanner {
                 if (b.blockMaterial == Material.leaves) { g--; continue; }
                 if (b instanceof BlockLog) {
                     // Casca: com a orientacao leste-oeste o topo do icone e a lateral do tronco (nao os aneis).
-                    if (trunkColor < 0) trunkColor = src.color(b, gid, (src.meta(lx, g, lz) & 3) | 4);
+                    // Escurecida: no chunk real o tronco fica na sombra/AO da copa.
+                    if (trunkColor < 0) trunkColor = scale(src.color(b, gid, (src.meta(lx, g, lz) & 3) | 4), TRUNK_SHADE);
                     g--;
                     continue;
                 }
@@ -99,7 +107,7 @@ final class LodColumnScanner {
                 }
                 break;
             }
-            setGround(src, lx, lz, g, groundCover, out, idx);
+            setGround(src, lx, lz, g, groundCover, out, idx, lit);
             if (trunkColor >= 0 && g >= 0) {
                 out.flags[idx] = LodColumnData.FLAG_TRUNK;
                 out.groundColor[idx] = trunkColor;
@@ -114,47 +122,94 @@ final class LodColumnScanner {
         out.groundColor[idx] = out.topColor[idx];
         out.groundSky[idx] = (byte) sky;
 
-        // Camada suspensa: desce pelos solidos (e pelo ar escuro de salas/cavernas) ate um vao iluminado.
-        int bottom = y;
+        boolean natural = isNatural(block, id);
+        if (!natural) {
+            // Construcao: a lateral mostra a parede sob o telhado/beiral, nao a cor do topo.
+            int wall = wallColor(src, lx, lz, y, id);
+            if (wall >= 0) out.sideColor[idx] = wall;
+        }
+
+        // Camada suspensa: entre os vaos abertos da coluna (ar iluminado), o maior separa a camada do chao;
+        // andares empilhados (estacao, predio) ficam dentro da camada. Ar escuro de salas/cavernas conta como solido.
+        // Sem luz valida: terreno natural nao tem vao (cavernas); construcao so ate MAX_UNLIT_LAYER de espessura.
+        if (!lit && natural) return true;
+        int runBottom = y, bestGap = 0, bottom = -1, g = -1;
         int limit = Math.max(0, y - MAX_LAYER_DEPTH);
-        for (int yy = y - 1; yy >= limit; yy--) {
-            int bid = src.id(lx, yy, lz);
-            if (isWater(bid)) return true;
-            if (blockAt(src, lx, yy, lz) != null || src.sky(lx, yy, lz) < OPEN_SKY) {
-                bottom = yy;
+        int yy = y - 1;
+        while (yy >= limit) {
+            if (isWater(src.id(lx, yy, lz))) break;
+            if (blockAt(src, lx, yy, lz) != null || (lit && src.sky(lx, yy, lz) < OPEN_SKY)) {
+                runBottom = yy--;
                 continue;
             }
-            int g = next(src, lx, yy - 1, lz);
-            if (g < 0) return true;
+            if (!lit && y - runBottom > MAX_UNLIT_LAYER) break;
+            int ng = next(src, lx, yy - 1, lz);
+            if (ng < 0) break;
+            if (yy - ng >= bestGap) { // empate: o vao mais baixo (camada mais completa)
+                bestGap = yy - ng;
+                bottom = runBottom;
+                g = ng;
+            }
+            if (isWater(src.id(lx, ng, lz))) break;
+            runBottom = ng;
+            yy = ng - 1;
+        }
+        if (g >= 0) {
             int gid = src.id(lx, g, lz);
             if (isWater(gid)) {
                 // Ponte/passarela sobre agua: o LOD fica com a agua (a camada fina some de longe).
                 int wc = src.color(Block.blocksList[gid], gid, src.meta(lx, g, lz));
                 out.topY[idx] = (short) g;
-                out.skyLight[idx] = (byte) src.sky(lx, g + 1, lz);
+                out.skyLight[idx] = (byte) (lit ? src.sky(lx, g + 1, lz) : 15);
                 out.sideColor[idx] = wc;
-                scanWater(src, lx, lz, g, wc, out, idx);
+                scanWater(src, lx, lz, g, wc, out, idx, lit);
                 return true;
             }
             out.canopyBottomY[idx] = (short) bottom;
             out.flags[idx] = LodColumnData.FLAG_FLOAT;
-            setGround(src, lx, lz, g, -1, out, idx);
+            setGround(src, lx, lz, g, -1, out, idx, lit);
             return true;
         }
         return true;
     }
 
-    private static void scanWater(Source src, int lx, int lz, int y, int color, LodColumnData out, int idx) {
+    private static void scanWater(Source src, int lx, int lz, int y, int color, LodColumnData out, int idx,
+            boolean lit) {
         out.topType[idx] = LodColumnData.TYPE_WATER;
         out.topColor[idx] = color;
         out.canopyBottomY[idx] = (short) y;
         out.flags[idx] = 0;
         int g = y - 1;
         while ((g = next(src, lx, g, lz)) >= 0 && isWater(src.id(lx, g, lz))) g--;
-        setGround(src, lx, lz, g, -1, out, idx);
+        setGround(src, lx, lz, g, -1, out, idx, lit);
     }
 
-    private static void setGround(Source src, int lx, int lz, int g, int cover, LodColumnData out, int idx) {
+    /** Terreno natural: o topo representa a lateral e o subsolo e macico. */
+    private static boolean isNatural(Block b, int id) {
+        Material m = b.blockMaterial;
+        return id == Block.stone.blockID || m == Material.grass || m == Material.ground || m == Material.sand
+                || m == Material.clay || m == Material.craftedSnow || m == Material.snow;
+    }
+
+    /** Cor do primeiro bloco diferente do topo logo abaixo dele (parede sob telhado); -1 se nao ha. */
+    private static int wallColor(Source src, int lx, int lz, int y, int topId) {
+        for (int yy = y - 1; yy >= Math.max(0, y - 4); yy--) {
+            Block b = blockAt(src, lx, yy, lz);
+            if (b == null) break;
+            int bid = src.id(lx, yy, lz);
+            if (bid == topId || isWater(bid)) continue;
+            return src.color(b, bid, src.meta(lx, yy, lz));
+        }
+        return -1;
+    }
+
+    private static int scale(int rgb, float f) {
+        return ((int) (((rgb >> 16) & 0xFF) * f) << 16) | ((int) (((rgb >> 8) & 0xFF) * f) << 8)
+                | (int) ((rgb & 0xFF) * f);
+    }
+
+    private static void setGround(Source src, int lx, int lz, int g, int cover, LodColumnData out, int idx,
+            boolean lit) {
         if (g < 0) {
             out.groundY[idx] = -1;
             out.groundColor[idx] = out.sideColor[idx];
@@ -165,7 +220,7 @@ final class LodColumnScanner {
         out.groundY[idx] = (short) g;
         out.groundColor[idx] = cover >= 0 ? cover
                 : src.color(Block.blocksList[gid], gid, src.meta(lx, g, lz));
-        out.groundSky[idx] = (byte) src.sky(lx, g + 1, lz);
+        out.groundSky[idx] = (byte) (lit ? src.sky(lx, g + 1, lz) : 15);
     }
 
     /** Primeiro Y <= y com bloco relevante (nao ar, nao planta/decoracao); -1 se nenhum. */
@@ -184,6 +239,11 @@ final class LodColumnScanner {
     private static Block blockAt(Source src, int lx, int y, int lz) {
         int id = src.id(lx, y, lz);
         if (id <= 0 || id >= Block.blocksList.length || LodExtractor.isIgnoredSurfaceBlock(id)) return null;
+        if (id == Block.ice.blockID) {
+            // Gelo so e solido como lago congelado (sobre agua/gelo); em construcao (cupula) e vidro.
+            int below = src.id(lx, y - 1, lz);
+            if (below != id && !isWater(below)) return null;
+        }
         return Block.blocksList[id];
     }
 

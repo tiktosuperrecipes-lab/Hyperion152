@@ -187,7 +187,7 @@ void main() {
             float w = 1.0 - shadowMapWeight(rel);
             if (w > 0.0) {
                 float dither = ign(gl_FragCoord.xy + u_FrameOffset);
-                vec3 jitter = 0.03 * (vec3(ign(gl_FragCoord.yx + 17.0 * u_FrameOffset), dither, fract(dither * 7.13)) * 2.0 - 1.0);
+                vec3 jitter = 0.03 * (vec3(ign(gl_FragCoord.xy.yx + 17.0 * u_FrameOffset), dither, fract(dither * 7.13)) * 2.0 - 1.0);
                 vec3 dirView = normalize(mat3(u_View) * u_LightDir + jitter);
                 lightMul -= sunFrac * w * (1.0 - ssrtShadow(vec3(v_Uv, depth), viewPos, dirView, dither));
             }

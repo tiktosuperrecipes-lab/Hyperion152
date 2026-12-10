@@ -9,7 +9,9 @@ uniform float u_LumTopLevel;
 
 out vec4 fragColor;
 
-const float AUTO_EXPOSURE_BIAS = 0.0;
+#ifndef AUTO_EXPOSURE_BIAS
+#define AUTO_EXPOSURE_BIAS 0.0
+#endif
 const float AUTO_EXPOSURE_MIN = -2.0;
 const float AUTO_EXPOSURE_MAX = 0.0;
 const float RATE_DIM_TO_BRIGHT = 2.0;

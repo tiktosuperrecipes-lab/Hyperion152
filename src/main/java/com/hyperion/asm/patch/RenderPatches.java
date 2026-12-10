@@ -51,6 +51,9 @@ public final class RenderPatches {
         if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.entity.RenderManager")) {
             return patchRenderManager(bytes);
         }
+        if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.entity.Render")) {
+            return patchRender(bytes);
+        }
         if (ObfMappings.isClass(rawName, transformedName, null, "net.minecraft.client.renderer.tileentity.TileEntityRenderer")) {
             return patchTileEntityRenderer(bytes);
         }
@@ -264,6 +267,29 @@ public final class RenderPatches {
                 break;
             }
         }
+        return modified ? AsmUtils.writeClass(cn, true) : bytes;
+    }
+
+    /** renderShadow (sombra redonda vanilla): o metodo (Entity,DDDFF)V que carrega shadow.png (o acesso pode vir alterado). */
+    @SuppressWarnings("unchecked")
+    private static byte[] patchRender(byte[] bytes) {
+        ClassNode cn = AsmUtils.readClass(bytes);
+        boolean modified = false;
+        for (MethodNode mn : (List<MethodNode>) cn.methods) {
+            if (!"(Lmp;DDDFF)V".equals(mn.desc) && !"(Lnet/minecraft/entity/Entity;DDDFF)V".equals(mn.desc)) continue;
+            if (!hasLdc(mn, "%clamp%/misc/shadow.png")) continue;
+            InsnList head = new InsnList();
+            LabelNode cont = new LabelNode();
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                    "com/hyperion/asm/patch/RenderHooks", "hookSkipVanillaShadow", "()Z"));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, cont));
+            head.add(new InsnNode(Opcodes.RETURN));
+            head.add(cont);
+            mn.instructions.insert(head);
+            modified = true;
+            break;
+        }
+        if (!modified) System.out.println("[Hyperion] AVISO: renderShadow nao encontrado em Render.");
         return modified ? AsmUtils.writeClass(cn, true) : bytes;
     }
 

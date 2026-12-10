@@ -22,6 +22,7 @@ public final class ObfMappings {
             "net.minecraft.client.Minecraft",
             "net.minecraft.client.gui.GuiIngameMenu",
             "net.minecraft.client.renderer.entity.RenderManager",
+            "net.minecraft.client.renderer.entity.Render",
             "net.minecraft.client.renderer.tileentity.TileEntityRenderer",
             "bfq", "net.minecraft.client.renderer.EntityRenderer",
             "beu", "net.minecraft.client.particle.EffectRenderer",

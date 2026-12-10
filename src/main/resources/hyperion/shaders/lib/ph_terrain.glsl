@@ -48,20 +48,19 @@ vec3 ph_light_surface(PhMaterial m, vec3 N, vec3 V, float bl, float sl) {
     return ph_diffuse(m, N, u_LightDir, V, bl, sl, 1.0, sh.color, sh.sss_depth * sh.map_weight, sss_vis, cloud, u_DayFactor);
 }
 
-// Iluminacao completa de um texel do atlas (opaco/cutout). Retorna HDR linear Rec.2020.
-vec3 ph_shade_terrain(vec4 tex) {
+// Iluminacao completa de uma cor ja tingida (textura * cor do vertice). Retorna HDR linear Rec.2020.
+vec3 ph_shade_terrain_color(vec3 rgb, int code) {
     vec3 N = ph_geo_normal();
     vec3 V = normalize(-v_RelPos);
     float bl = ph_light_level(v_LightCoord.x);
     float sl = ph_light_level(v_LightCoord.y);
-    int code = v_Mat;
 
     float shade = (code >= 2 && code <= 4) ? 1.0 : ph_vanilla_face_shade(N);
-    vec3 srgb = clamp01(tex.rgb * v_Color.rgb / shade);
+    vec3 srgb = clamp01(rgb / shade);
 
     if (code == 254) {
         // Fullbright (luz de bloco e do ceu 15/15): mods desenham assim o que nao deve ser iluminado (feixes etc.).
-        if (v_LightCoord.x > 0.95 && v_LightCoord.y > 0.95) return ph_from_vanilla(tex.rgb * v_Color.rgb);
+        if (v_LightCoord.x > 0.95 && v_LightCoord.y > 0.95) return ph_from_vanilla(rgb);
         // Bloco vanilla (fallback): sem id por vertice, material por heuristica.
         float sat = abs(v_Color.g - v_Color.r) + abs(v_Color.g - v_Color.b);
         code = bl > 0.9 ? 36 : (sat > 0.03 ? 14 : 0);
@@ -69,4 +68,8 @@ vec3 ph_shade_terrain(vec4 tex) {
 
     PhMaterial m = ph_material(code, srgb, fract(v_WorldPos - N * 0.01));
     return ph_apply_vanilla_fog(ph_light_surface(m, N, V, bl, sl));
+}
+
+vec3 ph_shade_terrain(vec4 tex) {
+    return ph_shade_terrain_color(tex.rgb * v_Color.rgb, v_Mat);
 }

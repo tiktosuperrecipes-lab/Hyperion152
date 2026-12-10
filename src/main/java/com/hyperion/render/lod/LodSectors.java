@@ -1,20 +1,18 @@
 package com.hyperion.render.lod;
 
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.render.gl.TerrainRenderer;
+import com.hyperion.util.LongHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
@@ -32,10 +30,14 @@ final class LodSectors {
     private static final int MAX_UPLOADS_PER_FRAME = 4;
 
     private static final Map<Long, SectorGpu> SECTORS = new HashMap<Long, SectorGpu>();
-    private static final Set<Long> EXTRACTED_CHUNKS = new HashSet<Long>();
-    private static final Set<Long> DIRTY_SECTORS = new HashSet<Long>();
-    private static final Set<Long> QUEUED_SECTORS = new HashSet<Long>();
-    private static final Set<Long> EMPTY_SECTORS = new HashSet<Long>();
+    // Chaves long sem boxing (rodam toda vez que a camera cruza chunk/setor).
+    private static final LongHashSet EXTRACTED_CHUNKS = new LongHashSet(4096);
+    private static final LongHashSet DIRTY_SECTORS = new LongHashSet(256);
+    private static final LongHashSet QUEUED_SECTORS = new LongHashSet(64);
+    private static final LongHashSet EMPTY_SECTORS = new LongHashSet(1024);
+    /** Setores com malha (vertexCount > 0): hasMesh sem boxing (RealChunkMask consulta 4096 celulas). */
+    private static final LongHashSet MESHED_SECTORS = new LongHashSet(1024);
+    private static final long[] DIRTY_PICK = new long[MAX_IN_FLIGHT_TASKS];
     private static final ConcurrentLinkedQueue<SectorMeshResult> BUILT_QUEUE =
             new ConcurrentLinkedQueue<SectorMeshResult>();
     private static final AtomicInteger IN_FLIGHT = new AtomicInteger(0);
@@ -66,7 +68,7 @@ final class LodSectors {
     static void reset() {
         for (SectorGpu s : SECTORS.values()) s.destroy();
         SECTORS.clear(); coverVersion++; EXTRACTED_CHUNKS.clear(); DIRTY_SECTORS.clear();
-        QUEUED_SECTORS.clear(); EMPTY_SECTORS.clear(); BUILT_QUEUE.clear();
+        QUEUED_SECTORS.clear(); EMPTY_SECTORS.clear(); MESHED_SECTORS.clear(); BUILT_QUEUE.clear();
         lastExtCamCx = Integer.MIN_VALUE; lastExtCamCz = Integer.MIN_VALUE;
         lastSchedSx = Integer.MIN_VALUE; lastSchedSz = Integer.MIN_VALUE; lastSchedMaxSec = -1;
         lastEvictSx = Integer.MIN_VALUE; lastEvictSz = Integer.MIN_VALUE;
@@ -79,8 +81,7 @@ final class LodSectors {
     static int coverVersion = 0;
 
     static boolean hasMesh(int sx, int sz) {
-        SectorGpu sec = SECTORS.get(Long.valueOf(pack2(sx, sz)));
-        return sec != null && sec.vertexCount > 0;
+        return MESHED_SECTORS.contains(pack2(sx, sz));
     }
     static Map<Long, SectorGpu> sectors() { return SECTORS; }
 
@@ -114,7 +115,7 @@ final class LodSectors {
     }
 
     private static void tryExtractChunk(World world, int cx, int cz, int[] count) {
-        Long key = Long.valueOf(pack2(cx, cz));
+        long key = pack2(cx, cz);
         if (EXTRACTED_CHUNKS.contains(key)) return;
         if (!world.blockExists(cx << 4, 64, cz << 4)) return;
         Chunk chunk = world.getChunkFromChunkCoords(cx, cz);
@@ -123,7 +124,7 @@ final class LodSectors {
         if (col != null) {
             EXTRACTED_CHUNKS.add(key);
             LodStorage.put(col);
-            Long sKey = Long.valueOf(pack2(cx >> 2, cz >> 2));
+            long sKey = pack2(cx >> 2, cz >> 2);
             EMPTY_SECTORS.remove(sKey);
             DIRTY_SECTORS.add(sKey);
             // A malha usa 1 celula do setor vizinho: chunk de borda tambem suja o vizinho.
@@ -137,8 +138,8 @@ final class LodSectors {
     }
 
     private static void markDirtyIfBuilt(int sx, int sz) {
-        Long k = Long.valueOf(pack2(sx, sz));
-        if (SECTORS.containsKey(k)) DIRTY_SECTORS.add(k);
+        long k = pack2(sx, sz);
+        if (SECTORS.containsKey(Long.valueOf(k))) DIRTY_SECTORS.add(k);
     }
 
     private static void scheduleSectors(int camCx, int camCz) {
@@ -151,16 +152,21 @@ final class LodSectors {
         int maxSec = Math.max(4, HyperionConfig.lodDistanceChunks >> 2);
 
         if (!DIRTY_SECTORS.isEmpty()) {
-            List<Long> dirtyList = new ArrayList<Long>(DIRTY_SECTORS);
-            for (int i = 0; i < dirtyList.size() && IN_FLIGHT.get() < MAX_IN_FLIGHT_TASKS; i++) {
-                Long sKey = dirtyList.get(i);
-                int sx = (int) (sKey.longValue() >> 32), sz = (int) sKey.longValue();
+            // Escolhe primeiro e remove depois: remover durante a varredura desloca slots do LongHashSet.
+            int free = MAX_IN_FLIGHT_TASKS - IN_FLIGHT.get(), picked = 0;
+            for (int slot = DIRTY_SECTORS.nextSlot(0); slot >= 0 && picked < free; slot = DIRTY_SECTORS.nextSlot(slot + 1)) {
+                long sKey = DIRTY_SECTORS.keyAt(slot);
+                int sx = (int) (sKey >> 32), sz = (int) sKey;
                 int r = Math.max(Math.abs(sx - camSx), Math.abs(sz - camSz));
-                if (r > maxSec) continue;
-                if (QUEUED_SECTORS.add(sKey)) {
-                    DIRTY_SECTORS.remove(sKey);
-                    submitSectorTask(sx, sz, stepFor(sx, sz, camCx, camCz), sKey);
-                }
+                if (r > maxSec || QUEUED_SECTORS.contains(sKey)) continue;
+                DIRTY_PICK[picked++] = sKey;
+            }
+            for (int i = 0; i < picked; i++) {
+                long sKey = DIRTY_PICK[i];
+                int sx = (int) (sKey >> 32), sz = (int) sKey;
+                QUEUED_SECTORS.add(sKey);
+                DIRTY_SECTORS.remove(sKey);
+                submitSectorTask(sx, sz, stepFor(sx, sz, camCx, camCz), sKey);
             }
         }
 
@@ -186,9 +192,9 @@ final class LodSectors {
 
     private static void tryScheduleSector(int sx, int sz, int camCx, int camCz) {
         int step = stepFor(sx, sz, camCx, camCz);
-        Long sKey = Long.valueOf(pack2(sx, sz));
+        long sKey = pack2(sx, sz);
         if (EMPTY_SECTORS.contains(sKey)) return;
-        SectorGpu existing = SECTORS.get(sKey);
+        SectorGpu existing = SECTORS.get(Long.valueOf(sKey));
         if (existing != null && existing.step == step && !DIRTY_SECTORS.contains(sKey)) return;
         if (!QUEUED_SECTORS.add(sKey)) return;
         DIRTY_SECTORS.remove(sKey);
@@ -215,7 +221,7 @@ final class LodSectors {
         return 16;
     }
 
-    private static void submitSectorTask(final int sx, final int sz, final int fStep, final Long sKey) {
+    private static void submitSectorTask(final int sx, final int sz, final int fStep, final long sKey) {
         IN_FLIGHT.incrementAndGet();
         getMeshPool().submit(new Runnable() {
             @Override
@@ -254,12 +260,17 @@ final class LodSectors {
                 continue;
             }
             EMPTY_SECTORS.remove(res.sKey);
-            SectorGpu sec = SECTORS.get(res.sKey);
-            if (sec == null) { sec = new SectorGpu(res.sx, res.sz); SECTORS.put(res.sKey, sec); }
+            Long boxed = Long.valueOf(res.sKey);
+            SectorGpu sec = SECTORS.get(boxed);
+            if (sec == null) { sec = new SectorGpu(res.sx, res.sz); SECTORS.put(boxed, sec); }
             boolean had = sec.vertexCount > 0;
             sec.upload(res.step, res.verts, res.waterStart);
-            if (had != sec.vertexCount > 0) coverVersion++;
+            if (had != sec.vertexCount > 0) {
+                coverVersion++;
+                if (sec.vertexCount > 0) MESHED_SECTORS.add(res.sKey); else MESHED_SECTORS.remove(res.sKey);
+            }
             uploads++;
+            CpuTimers.count(CpuTimers.C_LOD_UPLOADS, 1);
         }
     }
 
@@ -272,6 +283,7 @@ final class LodSectors {
         while (it.hasNext()) {
             SectorGpu sec = it.next().getValue();
             if (Math.abs(sec.sectorX - camSx) > maxSecDist || Math.abs(sec.sectorZ - camSz) > maxSecDist) {
+                MESHED_SECTORS.remove(pack2(sec.sectorX, sec.sectorZ));
                 sec.destroy();
                 it.remove();
                 coverVersion++;
@@ -297,8 +309,8 @@ final class LodSectors {
     private static long pack2(int x, int z) { return (((long) x) << 32) | (z & 0xFFFFFFFFL); }
 
     static final class SectorMeshResult {
-        final int sx, sz, step, waterStart; final int[] verts; final Long sKey;
-        SectorMeshResult(int sx, int sz, int step, int[] verts, int waterStart, Long sKey) {
+        final int sx, sz, step, waterStart; final int[] verts; final long sKey;
+        SectorMeshResult(int sx, int sz, int step, int[] verts, int waterStart, long sKey) {
             this.sx = sx; this.sz = sz; this.step = step; this.verts = verts; this.waterStart = waterStart; this.sKey = sKey;
         }
     }

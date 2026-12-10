@@ -7,8 +7,12 @@ uniform vec3 u_LightVolumeOrigin;   // canto minimo relativo a camera
 uniform int u_LightVolumeValid;
 uniform int u_PhLinear;       // 1 = saida HDR linear para o pos-processamento
 
-const float PH_EMISSION_SCALE = 40.0;
-const float PH_BLOCKLIGHT_SCALE = 6.0;
+#ifndef PH_EMISSION_SCALE
+#define PH_EMISSION_SCALE 40.0
+#endif
+#ifndef PH_BLOCKLIGHT_SCALE
+#define PH_BLOCKLIGHT_SCALE 6.0
+#endif
 const float PH_VANILLA_EXPOSURE = 1.5; // mesma escala do vanilla linearizado no composite
 const float PH_LINEAR_FLAG = 4.0;      // alpha > 1.05 => pixel ja em HDR linear
 

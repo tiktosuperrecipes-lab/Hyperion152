@@ -37,7 +37,12 @@ vec3 getViewPos(vec2 uv, float d) {
 }
 
 // GTAO do Photon Shaders v1.4 (lighting/ao/gtao.glsl), com normal reconstruida da profundidade. Uso pessoal.
-const int GTAO_SLICES = 2;
+#ifndef GTAO_ENABLED
+#define GTAO_ENABLED 1
+#endif
+#ifndef GTAO_SLICES
+#define GTAO_SLICES 2
+#endif
 const int GTAO_HORIZON_STEPS = 3;
 const float GTAO_RADIUS = 2.0;
 const float GTAO_FALLOFF_START = 0.75;
@@ -148,10 +153,12 @@ void main() {
     bool isLod = !isSolid && sceneAlpha < -0.5;
 
     vec2 ao = vec2(1.0, 0.0);
+#if GTAO_ENABLED
     if (isSolid) {
         vec2 dither = vec2(ign(gl_FragCoord.xy + u_FrameOffset), ign(gl_FragCoord.xy + vec2(47.0, 17.0) + u_FrameOffset));
         ao = computeGtao(cuv, ct, viewPos, reconstructNormal(ct, viewPos), dither);
     }
+#endif
     vec4 rayView = u_InvProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
     vec3 rayDir = normalize((u_InvView * vec4(normalize(rayView.xyz / rayView.w), 0.0)).xyz);
     float vlDist = isSolid ? length(viewPos) : (isLod ? -sceneAlpha : u_VlSkyDist);

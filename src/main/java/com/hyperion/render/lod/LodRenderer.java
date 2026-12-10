@@ -4,6 +4,7 @@ import java.nio.FloatBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.Map;
+import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.core.HyperionStats;
 import com.hyperion.render.gl.FrameState;
@@ -110,7 +111,9 @@ public final class LodRenderer {
         double camZ = viewer.lastTickPosZ + (viewer.posZ - viewer.lastTickPosZ) * partialTicks;
 
         if (atlasReady) {
+            long lodStart = System.nanoTime();
             LodSectors.tick(world, ((int) Math.floor(camX)) >> 4, ((int) Math.floor(camZ)) >> 4);
+            CpuTimers.add(CpuTimers.LOD, System.nanoTime() - lodStart);
         }
         if (LodSectors.isEmpty()) { HyperionStats.lastLodDrawn = 0; return false; }
 
@@ -138,7 +141,9 @@ public final class LodRenderer {
         // Mascara dos chunks reais: o LOD some exatamente onde o terreno real desenha (sem circulo nem faixa de fade).
         int camCx = ((int) Math.floor(camX)) >> 4, camCz = ((int) Math.floor(camZ)) >> 4;
         if (HyperionConfig.enableGlRenderer) {
+            long maskStart = System.nanoTime();
             RealChunkMask.update(camCx, camCz, realRadiusChunks, COVERAGE, LodSectors.coverVersion);
+            CpuTimers.add(CpuTimers.MASK, System.nanoTime() - maskStart);
         }
         boolean masked = HyperionConfig.enableGlRenderer && RealChunkMask.isActive();
         if (masked) {

@@ -18,6 +18,9 @@ public final class LodMesher {
     /** Lateral sem vizinho conhecido desce no maximo isso. */
     private static final float OPEN_SKIRT = 12.0F;
     private static final float NO_FLOOR = -1.0e9F;
+    /** AO de contato (base de parede encostada no chao vizinho): faixa de 1 bloco, so nos passos proximos. */
+    private static final float AO_HEIGHT = 1.0F, AO_DARK = 0.55F, CANOPY_SHADE = 0.7F;
+    private static final int AO_MAX_STEP = 2;
 
     private static final int[] DIR_X = { 0, 0, -1, 1 };
     private static final int[] DIR_Z = { -1, 1, 0, 0 };
@@ -65,6 +68,8 @@ public final class LodMesher {
         IntList out = new IntList(4096);
         IntList water = new IntList(1024);
         float[] pieces = new float[6];
+        boolean ao = step <= AO_MAX_STEP;
+        boolean[] contact = new boolean[1];
         for (int gz = 0; gz < n; gz++) {
             float z0 = gz * step, z1 = z0 + step;
             for (int gx = 0; gx < n; gx++) {
@@ -73,7 +78,10 @@ public final class LodMesher {
                 float x0 = gx * step, x1 = x0 + step;
 
                 if (cells.has0[ci] && cells.top0Face[ci]) {
-                    emitTop(out, x0, x1, z0, z1, cells.hi0[ci], cells.top0Col[ci], cells.a0[ci]);
+                    // Chao sob copa/camada: sombra que o shadow map nao da ao LOD.
+                    int gc = cells.has1[ci] && cells.bottom1Face[ci] ? shade(cells.top0Col[ci], CANOPY_SHADE)
+                            : cells.top0Col[ci];
+                    emitTop(out, x0, x1, z0, z1, cells.hi0[ci], gc, cells.a0[ci]);
                 }
                 float wTop = cells.wTop[ci];
                 if (wTop > 0.0F) emitTop(water, x0, x1, z0, z1, wTop, cells.wCol[ci], cells.wA[ci]);
@@ -96,23 +104,23 @@ public final class LodMesher {
                     int ni = cells.index(gx + DIR_X[d], gz + DIR_Z[d]);
                     if (wTop > 0.0F) {
                         // Lateral do volume de agua (cascata/borda): opaca, so onde o vizinho nao cobre.
-                        int c = subtract(cells.has0[ci] ? cells.hi0[ci] : NO_FLOOR, wTop, cells, ni, pieces, true);
+                        int c = subtract(cells.has0[ci] ? cells.hi0[ci] : NO_FLOOR, wTop, cells, ni, pieces, true, contact);
                         for (int k = 0; k < c; k += 2) {
                             emitSide(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1], cells.wCol[ci], cells.wA[ci]);
                         }
                     }
                     if (cells.has0[ci]) {
-                        int c = subtract(NO_FLOOR, cells.hi0[ci], cells, ni, pieces, false);
+                        int c = subtract(NO_FLOOR, cells.hi0[ci], cells, ni, pieces, false, contact);
                         for (int k = 0; k < c; k += 2) {
-                            emitSide(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
-                                    cells.side0Col[ci], cells.a0[ci]);
+                            emitSideAo(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
+                                    cells.side0Col[ci], cells.a0[ci], ao && k == 0 && contact[0]);
                         }
                     }
                     if (cells.has1[ci]) {
-                        int c = subtract(cells.lo1[ci], cells.hi1[ci], cells, ni, pieces, false);
+                        int c = subtract(cells.lo1[ci], cells.hi1[ci], cells, ni, pieces, false, contact);
                         for (int k = 0; k < c; k += 2) {
-                            emitSide(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
-                                    cells.side1Col[ci], cells.a1[ci]);
+                            emitSideAo(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
+                                    cells.side1Col[ci], cells.a1[ci], ao && k == 0 && contact[0]);
                         }
                     }
                 }
@@ -128,7 +136,8 @@ public final class LodMesher {
      * [a,b] menos os intervalos do vizinho ni; grava pares (baixo, cima) em pieces e devolve o total de floats.
      * withWater: a agua do vizinho tambem cobre (so para laterais de agua; terreno ao lado da agua desce ate o fundo).
      */
-    private static int subtract(float a, float b, LodCells cells, int ni, float[] pieces, boolean withWater) {
+    private static int subtract(float a, float b, LodCells cells, int ni, float[] pieces, boolean withWater,
+            boolean[] contact) {
         float cur = a;
         int c = 0;
         boolean known = cells.type[ni] != LodColumnData.TYPE_EMPTY;
@@ -137,6 +146,7 @@ public final class LodMesher {
             if (withWater && cells.wTop[ni] > nTop) nTop = cells.wTop[ni];
             if (nTop > NO_FLOOR) cur = Math.max(cur, nTop >= b ? nTop : nTop - SKIRT_OVERLAP);
         }
+        contact[0] = cur > a; // a primeira peca comeca no chao do vizinho
         if (cur < b && known && cells.has1[ni]) {
             float lo = cells.lo1[ni], hi = cells.hi1[ni];
             if (hi > cur && lo < b) {
@@ -157,6 +167,25 @@ public final class LodMesher {
         return c;
     }
 
+    private static int shade(int rgb, float f) {
+        return ((int) (((rgb >> 16) & 0xFF) * f) << 16) | ((int) (((rgb >> 8) & 0xFF) * f) << 8)
+                | (int) ((rgb & 0xFF) * f);
+    }
+
+    /** Lateral com faixa de AO (gradiente escuro -> normal) no primeiro bloco acima do contato. */
+    private static void emitSideAo(IntList out, int d, float x0, float x1, float z0, float z1,
+            float bot, float top, int rgb, int alpha, boolean ao) {
+        if (!ao || top - bot < 0.01F) {
+            emitSide(out, d, x0, x1, z0, z1, bot, top, rgb, alpha);
+            return;
+        }
+        float mid = Math.min(top, bot + AO_HEIGHT);
+        float t = (mid - bot) / AO_HEIGHT;
+        int midRgb = shade(rgb, AO_DARK + (1.0F - AO_DARK) * t);
+        emitSide(out, d, x0, x1, z0, z1, bot, mid, shade(rgb, AO_DARK), midRgb, alpha);
+        if (top > mid) emitSide(out, d, x0, x1, z0, z1, mid, top, rgb, alpha);
+    }
+
     private static void emitTop(IntList out, float x0, float x1, float z0, float z1, float y, int rgb, int alpha) {
         emitQuad(out, x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0, rgb, alpha);
     }
@@ -168,12 +197,18 @@ public final class LodMesher {
     /** d: 0 = -Z, 1 = +Z, 2 = -X, 3 = +X (CCW visto de fora). */
     private static void emitSide(IntList out, int d, float x0, float x1, float z0, float z1,
             float bot, float top, int rgb, int alpha) {
+        emitSide(out, d, x0, x1, z0, z1, bot, top, rgb, rgb, alpha);
+    }
+
+    /** botRgb nos 2 vertices de baixo, rgb nos de cima. */
+    private static void emitSide(IntList out, int d, float x0, float x1, float z0, float z1,
+            float bot, float top, int botRgb, int rgb, int alpha) {
         if (top - bot < 0.01F) return;
         switch (d) {
-            case 0: emitQuad(out, x1, bot, z0, x0, bot, z0, x0, top, z0, x1, top, z0, rgb, alpha); break;
-            case 1: emitQuad(out, x0, bot, z1, x1, bot, z1, x1, top, z1, x0, top, z1, rgb, alpha); break;
-            case 2: emitQuad(out, x0, bot, z0, x0, bot, z1, x0, top, z1, x0, top, z0, rgb, alpha); break;
-            default: emitQuad(out, x1, bot, z1, x1, bot, z0, x1, top, z0, x1, top, z1, rgb, alpha); break;
+            case 0: emitQuad(out, x1, bot, z0, x0, bot, z0, x0, top, z0, x1, top, z0, botRgb, rgb, alpha); break;
+            case 1: emitQuad(out, x0, bot, z1, x1, bot, z1, x1, top, z1, x0, top, z1, botRgb, rgb, alpha); break;
+            case 2: emitQuad(out, x0, bot, z0, x0, bot, z1, x0, top, z1, x0, top, z0, botRgb, rgb, alpha); break;
+            default: emitQuad(out, x1, bot, z1, x1, bot, z0, x1, top, z0, x1, top, z1, botRgb, rgb, alpha); break;
         }
     }
 
@@ -183,18 +218,30 @@ public final class LodMesher {
             float x2, float y2, float z2,
             float x3, float y3, float z3,
             int rgb, int alpha) {
-        int col = ((rgb >> 16) & 0xFF)
-                | (((rgb >> 8) & 0xFF) << 8)
-                | ((rgb & 0xFF) << 16)
-                | ((alpha & 0xFF) << 24);
+        emitQuad(out, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, rgb, rgb, alpha);
+    }
+
+    /** rgb01 nos vertices 0 e 1, rgb23 nos vertices 2 e 3. */
+    private static void emitQuad(IntList out,
+            float x0, float y0, float z0,
+            float x1, float y1, float z1,
+            float x2, float y2, float z2,
+            float x3, float y3, float z3,
+            int rgb01, int rgb23, int alpha) {
+        int a = (alpha & 0xFF) << 24;
+        int c01 = abgr(rgb01) | a, c23 = abgr(rgb23) | a;
         int base = out.alloc(6 * INTS_PER_VERTEX);
         int[] d = out.data;
-        putV(d, base,      x0, y0, z0, col);
-        putV(d, base + 4,  x1, y1, z1, col);
-        putV(d, base + 8,  x2, y2, z2, col);
-        putV(d, base + 12, x0, y0, z0, col);
-        putV(d, base + 16, x2, y2, z2, col);
-        putV(d, base + 20, x3, y3, z3, col);
+        putV(d, base,      x0, y0, z0, c01);
+        putV(d, base + 4,  x1, y1, z1, c01);
+        putV(d, base + 8,  x2, y2, z2, c23);
+        putV(d, base + 12, x0, y0, z0, c01);
+        putV(d, base + 16, x2, y2, z2, c23);
+        putV(d, base + 20, x3, y3, z3, c23);
+    }
+
+    private static int abgr(int rgb) {
+        return ((rgb >> 16) & 0xFF) | (((rgb >> 8) & 0xFF) << 8) | ((rgb & 0xFF) << 16);
     }
 
     private static void putV(int[] d, int idx, float x, float y, float z, int abgr) {

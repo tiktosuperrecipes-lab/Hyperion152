@@ -13,6 +13,7 @@ out vec2 v_TexCoord;
 out vec4 v_Color;
 out vec2 v_LightCoord;
 out float v_FogDist;
+flat out int v_Mat;
 
 void main() {
     vec4 viewPos = u_ModelView * vec4(a_Pos + u_RegionOffset, 1.0);
@@ -22,4 +23,5 @@ void main() {
     v_Color = a_Color;
     v_LightCoord = a_Light.xy;
     v_FogDist = length(viewPos.xyz);
+    v_Mat = int(a_Light.z * 255.0 + 0.5);
 }

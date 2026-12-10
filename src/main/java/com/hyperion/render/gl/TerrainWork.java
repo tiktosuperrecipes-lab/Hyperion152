@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.hyperion.core.CpuTimers;
 import com.hyperion.util.LongDeque;
 import com.hyperion.util.LongHashSet;
 import net.minecraft.world.World;
@@ -26,6 +27,8 @@ final class TerrainWork {
     private static final long SNAPSHOT_BUDGET_BURST_NS = 4500000L;
     private static final long UPLOAD_BUDGET_NS = 2500000L;
     private static final int MAX_REGION_UPLOADS_PER_FRAME = 8;
+    /** Quadros que uma regiao pode esperar para juntar as malhas dos seus subchunks num upload so. */
+    private static final int MAX_COALESCE_FRAMES = 2;
 
     private static final Map<Long, RegionBuffer> REGIONS = new HashMap<Long, RegionBuffer>();
     // Colecoes de long sem boxing: a varredura toca ~radius^2 * 16 chaves a cada 8 quadros.
@@ -38,6 +41,11 @@ final class TerrainWork {
     static int meshVersion = 0;
     private static int lastEvictRx = Integer.MIN_VALUE, lastEvictRz = Integer.MIN_VALUE, lastEvictDist = -1;
     private static final LongHashSet DIRTY_SET = new LongHashSet(4096);
+    /** Subchunks com snapshot enviado ao pool e malha ainda nao aplicada. */
+    private static final LongHashSet IN_FLIGHT = new LongHashSet(1024);
+    /** Subchunks sujos por edicao pequena (colocar/quebrar bloco): a regiao sobe sem esperar. */
+    private static final LongHashSet URGENT = new LongHashSet(64);
+    private static int frameNo = 0;
     private static final LongDeque NEAR_QUEUE = new LongDeque(1024);
     private static final LongDeque MID_QUEUE = new LongDeque(1024);
     private static final LongDeque FAR_QUEUE = new LongDeque(2048);
@@ -62,7 +70,7 @@ final class TerrainWork {
         for (RegionBuffer reg : REGIONS.values()) reg.destroy();
         REGIONS.clear(); LOADED_CHUNKS.clear(); BUILT_SUBCHUNKS.clear(); INCOMPLETE_SUBCHUNKS.clear(); builtVersion++;
         meshVersion++; lastEvictRx = Integer.MIN_VALUE; lastEvictRz = Integer.MIN_VALUE; lastEvictDist = -1;
-        DIRTY_SET.clear(); NEAR_QUEUE.clear(); MID_QUEUE.clear(); FAR_QUEUE.clear(); DEEP_QUEUE.clear();
+        DIRTY_SET.clear(); IN_FLIGHT.clear(); URGENT.clear(); NEAR_QUEUE.clear(); MID_QUEUE.clear(); FAR_QUEUE.clear(); DEEP_QUEUE.clear();
         PENDING_UPLOADS.clear(); PENDING_UPLOAD_SET.clear();
         lastScanCamCx = Integer.MIN_VALUE; lastScanCamCz = Integer.MIN_VALUE;
         rescanCooldown = 0; workOpsThisFrame = 0; busyThisFrame = false;
@@ -71,6 +79,7 @@ final class TerrainWork {
 
     static void tick(World world, int camCx, int camCz, double camY, int radius, boolean smoothLighting) {
         workOpsThisFrame = 0;
+        frameNo++;
         lastCamY = camY;
         MeshBuilder.beginFrame();
         long t0 = System.nanoTime();
@@ -81,6 +90,9 @@ final class TerrainWork {
         processCompletedUploads(camCx, camCz, radius);
         long t3 = System.nanoTime();
         lastScanNs = t1 - t0; lastSnapNs = t2 - t1; lastUploadNs = t3 - t2;
+        CpuTimers.add(CpuTimers.SCAN, lastScanNs);
+        CpuTimers.add(CpuTimers.SNAP, lastSnapNs);
+        CpuTimers.add(CpuTimers.UPLOAD, lastUploadNs);
         busyThisFrame = workOpsThisFrame > 0 || !NEAR_QUEUE.isEmpty() || !PENDING_UPLOADS.isEmpty();
     }
 
@@ -188,6 +200,7 @@ final class TerrainWork {
 
     private static void enqueueDirty(int cx, int sy, int cz, boolean isEdit, boolean surfacePriority) {
         long key = ChunkMesherPool.packKey(cx, sy, cz);
+        if (isEdit) URGENT.add(key);
         if (!DIRTY_SET.add(key)) return;
         if (!surfacePriority) { DEEP_QUEUE.addLast(key); return; }
         if (isEdit) { NEAR_QUEUE.addFirst(key); return; }
@@ -226,11 +239,13 @@ final class TerrainWork {
                 if (snap.incompleteNeighbors) INCOMPLETE_SUBCHUNKS.add(key);
                 else INCOMPLETE_SUBCHUNKS.remove(key);
                 ChunkMesherPool.submit(snap, smoothLighting);
+                IN_FLIGHT.add(key);
                 count++;
                 workOpsThisFrame++;
             }
             if ((System.nanoTime() - start) > budget) break;
         }
+        CpuTimers.count(CpuTimers.C_SNAPS, count);
     }
 
     private static void processCompletedUploads(int camCx, int camCz, int radiusChunks) {
@@ -244,8 +259,16 @@ final class TerrainWork {
             if (reg == null) { reg = new RegionBuffer(rx, ry, rz); REGIONS.put(rKey, reg); lastEvictDist = -1; }
             reg.applyMesh(mesh);
             meshVersion++;
-            if (PENDING_UPLOAD_SET.add(reg)) PENDING_UPLOADS.add(reg);
+            long sKey = ChunkMesherPool.packKey(mesh.chunkX, mesh.sectionY, mesh.chunkZ);
+            IN_FLIGHT.remove(sKey);
+            if (PENDING_UPLOAD_SET.add(reg)) { PENDING_UPLOADS.add(reg); reg.pendingSinceFrame = frameNo; }
+            if (URGENT.contains(sKey)) {
+                // Nova edicao ja na fila: o proximo snapshot desse subchunk tambem sobe sem esperar.
+                if (!DIRTY_SET.contains(sKey)) URGENT.remove(sKey);
+                reg.uploadUrgent = true;
+            }
             workOpsThisFrame++;
+            CpuTimers.count(CpuTimers.C_MESHES, 1);
             if ((System.nanoTime() - start) > UPLOAD_BUDGET_NS) break;
         }
 
@@ -253,18 +276,27 @@ final class TerrainWork {
         int uploads = 0;
         while (!PENDING_UPLOADS.isEmpty() && uploads < MAX_REGION_UPLOADS_PER_FRAME) {
             if (uploads > 0 && (System.nanoTime() - start) > UPLOAD_BUDGET_NS) break;
-            int bestIdx = 0, bestDist = Integer.MAX_VALUE;
+            // Urgentes (edicoes) primeiro, depois a mais proxima; regiao com subchunk ainda em meshing espera ate
+            // MAX_COALESCE_FRAMES para subir uma vez so em vez de uma vez por subchunk.
+            int bestIdx = -1, bestDist = Integer.MAX_VALUE;
+            boolean bestUrgent = false;
             for (int i = 0, n = PENDING_UPLOADS.size(); i < n; i++) {
                 RegionBuffer r = PENDING_UPLOADS.get(i);
+                if (!r.uploadUrgent && frameNo - r.pendingSinceFrame < MAX_COALESCE_FRAMES && regionInFlight(r)) continue;
                 int d = Math.abs(r.regionX - camRx) + Math.abs(r.regionZ - camRz);
-                if (d < bestDist) { bestDist = d; bestIdx = i; }
+                if ((r.uploadUrgent && !bestUrgent) || (r.uploadUrgent == bestUrgent && d < bestDist)) {
+                    bestDist = d; bestIdx = i; bestUrgent = r.uploadUrgent;
+                }
             }
+            if (bestIdx < 0) break;
             RegionBuffer reg = PENDING_UPLOADS.remove(bestIdx);
             PENDING_UPLOAD_SET.remove(reg);
+            reg.uploadUrgent = false;
             reg.uploadIfDirty();
             uploads++;
             workOpsThisFrame++;
         }
+        CpuTimers.count(CpuTimers.C_REG_UPLOADS, uploads);
 
         int maxRegDist = (radiusChunks >> 1) + 2;
         // Eviccao so depende da regiao da camera e do raio: so varre quando eles mudam ou surge regiao nova.
@@ -281,6 +313,15 @@ final class TerrainWork {
                 meshVersion++;
             }
         }
+    }
+
+    private static boolean regionInFlight(RegionBuffer reg) {
+        if (IN_FLIGHT.isEmpty()) return false;
+        int bx = reg.regionX << 1, by = reg.regionY << 1, bz = reg.regionZ << 1;
+        for (int i = 0; i < 8; i++) {
+            if (IN_FLIGHT.contains(ChunkMesherPool.packKey(bx + (i & 1), by + (i >> 2), bz + ((i >> 1) & 1)))) return true;
+        }
+        return false;
     }
 
     private static void evictBuiltSubchunks(RegionBuffer reg) {

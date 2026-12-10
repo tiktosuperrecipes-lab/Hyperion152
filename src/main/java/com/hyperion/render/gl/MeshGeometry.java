@@ -2,6 +2,7 @@ package com.hyperion.render.gl;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockHalfSlab;
+import net.minecraft.client.renderer.RenderBlocks;
 import net.minecraft.util.Icon;
 
 final class MeshGeometry {
@@ -19,6 +20,9 @@ final class MeshGeometry {
         { {0,0,-1, 0,-1,0}, {0,0,1, 0,-1,0}, {0,0,1, 0,1,0}, {0,0,-1, 0,1,0} },
         { {0,0,1, 0,-1,0}, {0,0,-1, 0,-1,0}, {0,0,-1, 0,1,0}, {0,0,1, 0,1,0} }
     };
+
+    /** Lateral da grama em Fancy: rgb = cor do bioma, alpha = sombra de face * AO; o shader opaco compoe o overlay. */
+    static final int MAT_GRASS_SIDE = 253;
 
     private MeshGeometry() {
     }
@@ -81,10 +85,21 @@ final class MeshGeometry {
             }
 
             Icon icon = getSafeIcon(block, face, meta);
+            int mat = materialCode(id);
+            boolean grassOverlay = false;
+            if (id == Block.grass.blockID && face > 1) {
+                Icon snowSide = GrassSide.isSnow(snap.getId(px, py + 1, pz)) ? GrassSide.snowIcon(face) : null;
+                if (snowSide != null) icon = snowSide;
+                else grassOverlay = RenderBlocks.fancyGrass;
+            }
             if (icon == null) continue;
             AnimatedTexTracker.markVisible(icon);
+            if (grassOverlay) {
+                mat = MAT_GRASS_SIDE;
+                AnimatedTexTracker.markVisible(GrassSide.overlayIcon());
+            }
 
-            int rgb = ((tint != 0xFFFFFF) && (id != Block.grass.blockID || face == 1)) ? tint : 0xFFFFFF;
+            int rgb = (id != Block.grass.blockID || face == 1 || grassOverlay) ? tint : 0xFFFFFF;
             float baseShade = FACE_SHADE[face];
             int baseBl = snap.getBlockLightNb(nx, ny, nz);
             int baseSl = snap.getSkyLightNb(nx, ny, nz);
@@ -126,7 +141,7 @@ final class MeshGeometry {
                 for (int c = 0; c < 4; c++) { cornerAo[c] = 1.0F; cornerBc[c] = bc; cornerSc[c] = sc; }
             }
             emitBoxFaceSmooth(out, face, wx, wy + minY, wz, wx + 1.0F, wy + maxY, wz + 1.0F,
-                    icon, rgb, baseShade, cornerAo, cornerBc, cornerSc, materialCode(id));
+                    icon, rgb, baseShade, cornerAo, cornerBc, cornerSc, mat);
         }
     }
 
@@ -289,6 +304,11 @@ final class MeshGeometry {
         }
         int br = (rgb >> 16) & 0xFF, bg = (rgb >> 8) & 0xFF, bb = rgb & 0xFF;
         float s0 = baseShade * ao[0], s1 = baseShade * ao[1], s2 = baseShade * ao[2], s3 = baseShade * ao[3];
+        int a0 = 255, a1 = 255, a2 = 255, a3 = 255;
+        if (mat == MAT_GRASS_SIDE) {
+            a0 = clampByte(255.0F * s0); a1 = clampByte(255.0F * s1); a2 = clampByte(255.0F * s2); a3 = clampByte(255.0F * s3);
+            s0 = s1 = s2 = s3 = 1.0F;
+        }
         int r0 = clampByte(br * s0), g0 = clampByte(bg * s0), b0 = clampByte(bb * s0);
         int r1 = clampByte(br * s1), g1 = clampByte(bg * s1), b1 = clampByte(bb * s1);
         int r2 = clampByte(br * s2), g2 = clampByte(bg * s2), b2 = clampByte(bb * s2);
@@ -299,19 +319,19 @@ final class MeshGeometry {
         int base = out.alloc(6 * ChunkVertexFormat.INTS_PER_VERTEX);
         int[] arr = out.data;
         if (b02 >= b13) {
-            ChunkVertexFormat.writeVertex(arr, base,      vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 6,  vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 12, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 18, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 24, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 30, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3], mat);
+            ChunkVertexFormat.writeVertex(arr, base,      vx0, vy0, vz0, vu0, vv0, r0, g0, b0, a0, bc[0], sc[0], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 6,  vx1, vy1, vz1, vu1, vv1, r1, g1, b1, a1, bc[1], sc[1], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 12, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, a2, bc[2], sc[2], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 18, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, a0, bc[0], sc[0], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 24, vx2, vy2, vz2, vu2, vv2, r2, g2, b2, a2, bc[2], sc[2], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 30, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, a3, bc[3], sc[3], mat);
         } else {
-            ChunkVertexFormat.writeVertex(arr, base,      vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 6,  vx2, vy2, vz2, vu2, vv2, r2, g2, b2, 255, bc[2], sc[2], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 12, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 18, vx1, vy1, vz1, vu1, vv1, r1, g1, b1, 255, bc[1], sc[1], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 24, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, 255, bc[3], sc[3], mat);
-            ChunkVertexFormat.writeVertex(arr, base + 30, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, 255, bc[0], sc[0], mat);
+            ChunkVertexFormat.writeVertex(arr, base,      vx1, vy1, vz1, vu1, vv1, r1, g1, b1, a1, bc[1], sc[1], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 6,  vx2, vy2, vz2, vu2, vv2, r2, g2, b2, a2, bc[2], sc[2], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 12, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, a3, bc[3], sc[3], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 18, vx1, vy1, vz1, vu1, vv1, r1, g1, b1, a1, bc[1], sc[1], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 24, vx3, vy3, vz3, vu3, vv3, r3, g3, b3, a3, bc[3], sc[3], mat);
+            ChunkVertexFormat.writeVertex(arr, base + 30, vx0, vy0, vz0, vu0, vv0, r0, g0, b0, a0, bc[0], sc[0], mat);
         }
     }
 }

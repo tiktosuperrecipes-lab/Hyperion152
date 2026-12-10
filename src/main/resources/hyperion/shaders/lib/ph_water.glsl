@@ -3,7 +3,13 @@
 uniform sampler2D u_WaterNoise; // noisetex do Photon
 uniform float u_WaterRain;
 
-const int WATER_WAVE_ITERATIONS = 3;
+#ifndef WATER_WAVE_ITERATIONS
+#define WATER_WAVE_ITERATIONS 3
+#endif
+
+#ifndef WATER_WAVE_STRENGTH
+#define WATER_WAVE_STRENGTH 1.0
+#endif
 
 float ph_gerstner_wave(vec2 coord, vec2 wave_dir, float t, float noise, float wavelength) {
     const float g = 9.8;
@@ -19,7 +25,11 @@ float ph_water_height(vec2 coord, vec2 wave_dir, mat2 wave_rot, float t) {
     const float lacunarity = 1.7;
     const float noise_frequency = 0.007;
     const float noise_strength = 2.0;
+#if WATER_WAVE_ITERATIONS == 3
     const float amplitude_normalization = (1.0 - persistence) / (1.0 - 0.125); // persistence^3
+#else
+    const float amplitude_normalization = (1.0 - persistence) / (1.0 - pow(persistence, float(WATER_WAVE_ITERATIONS)));
+#endif
 
     vec2 noise_coord = (coord + vec2(0.0, 0.25 * t)) * noise_frequency;
     float height_variation = texture(u_WaterNoise, (coord + vec2(0.0, 0.1 * t)) * 0.001).y;
@@ -58,6 +68,11 @@ vec3 ph_water_normal(vec3 world_pos, vec3 N, vec3 V, float skylight, float time)
     float w2 = ph_water_height(coord + vec2(0.0, h), wave_dir, wave_rot, t);
 
     float influence = top ? mix(0.01, 0.04 + 0.15 * u_WaterRain, dampen(skylight)) : 0.1;
+    if (N.y > 0.5 && V.y > 0.0) {
+        // Superficie vista de fora: ondas mais presentes; a chuva soma o mesmo de antes.
+        influence = (mix(0.015, 0.06, dampen(skylight)) * WATER_WAVE_STRENGTH
+                  + 0.15 * u_WaterRain * dampen(skylight) * min(1.5 * WATER_WAVE_STRENGTH, 1.0));
+    }
     influence *= smoothstep(0.0, 0.15, abs(dot(N, V))); // sem ruido olhando na horizontal
     vec3 n = vec3(w1 - w0, w2 - w0, h);
     n.xy *= influence;

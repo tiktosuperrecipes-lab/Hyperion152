@@ -7,6 +7,12 @@ uniform sampler3D u_WorleyBubbly;
 uniform sampler3D u_WorleySwirley;
 
 const float CLOUDS_SCALE = 10.0;
+#ifndef CLOUDS_STEPS_HORIZON
+#define CLOUDS_STEPS_HORIZON 32
+#endif
+#ifndef CLOUDS_STEPS_ZENITH
+#define CLOUDS_STEPS_ZENITH 16
+#endif
 // Base em Y = 63 + 2000/10 = 263, acima do limite de construcao (256): o terreno nunca fica dentro da camada.
 const float clouds_cumulus_radius = planet_radius + 2000.0;
 const float clouds_cumulus_thickness = 1200.0;
@@ -172,8 +178,8 @@ vec3 clouds_aerial_perspective(vec3 clouds_scattering, float clouds_T, vec3 orig
 
 // rgb = luz espalhada pelas nuvens, a = transmitancia. terrain_dist < 0 quando o raio ve o ceu.
 vec4 draw_cumulus(vec3 viewer, vec3 ray_dir, float terrain_dist, float dither, CloudParams p) {
-    const int steps_horizon = 32;
-    const int steps_zenith = 16;
+    const int steps_horizon = CLOUDS_STEPS_HORIZON;
+    const int steps_zenith = CLOUDS_STEPS_ZENITH;
     const int light_steps = 4;
     const float max_ray_length = 2e4;
     const float min_T = 0.075;

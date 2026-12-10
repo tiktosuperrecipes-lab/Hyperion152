@@ -22,9 +22,16 @@ uniform int u_Debug;              // DebugView (F7): 2 = sem sombras do sol, 3 =
 #include "ph_shadow_distort.glsl"
 
 const float PH_CLOUD_SHADOW_EXTENT = 256.0;
-const float PH_CLOUD_SHADOW_INTENSITY = 0.8;
+#ifndef PH_CLOUD_SHADOW_INTENSITY
+#define PH_CLOUD_SHADOW_INTENSITY 0.8
+#endif
 const float PH_BLOCKER_SEARCH_RADIUS = 0.5; // blocos
-const float PH_PENUMBRA_SCALE = 0.06;
+#ifndef PH_PENUMBRA_SCALE
+#define PH_PENUMBRA_SCALE 0.06
+#endif
+#ifndef PH_SHADOW_SAMPLES
+#define PH_SHADOW_SAMPLES 12
+#endif // limite de amostras do filtro PCF (minimo 6)
 
 struct PhShadow {
     vec3 color;      // visibilidade da luz direta (colorida pelos translucidos)
@@ -70,6 +77,9 @@ PhShadow ph_filtered_shadows(vec3 rel_pos, vec3 world_pos, vec3 N, vec3 L, float
     vec3 bias = 0.25 * N * clamp01(0.12 + 0.01 * dist) * (2.0 - clamp01(NoL));
     vec3 edge = 0.1 - 0.2 * fract(world_pos + N * 0.01);
     edge -= edge * sl;
+#ifdef PH_SHADOW_NO_EDGE
+    edge = vec3(0.0);
+#endif
 
     vec3 clip = (u_ShadowMatrix * vec4(rel_pos + bias + edge, 1.0)).xyz;
     vec2 clipT = (u_ShadowMatrix * vec4(rel_pos + bias, 1.0)).xy;
@@ -111,7 +121,7 @@ PhShadow ph_filtered_shadows(vec3 rel_pos, vec3 world_pos, vec3 N, vec3 L, float
         // Raio minimo = 1 texel do mapa distorcido (anti-aliasing), como no Photon.
         float min_radius = 2.0 / res * ph_shadow_distortion_factor(clip.xy);
         float radius = max(penumbra, min_radius);
-        int steps = min(6 + int(sqr(radius / min_radius)), 12);
+        int steps = min(6 + int(sqr(radius / min_radius)), PH_SHADOW_SAMPLES);
 
         float shadow = 0.0;
         vec3 color_sum = vec3(0.0);

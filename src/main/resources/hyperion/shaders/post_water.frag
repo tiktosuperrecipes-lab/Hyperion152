@@ -44,8 +44,20 @@ out vec4 fragColor;
 // water_fog_simple do Photon (padroes WATER_ABSORPTION_R/G/B e WATER_SCATTERING), por bloco.
 const vec3 WATER_ABSORPTION = vec3(0.39, 0.14, 0.07) * rec709_to_rec2020;
 const float WATER_SCATTERING = 0.01;
-const float REFRACTION_STRENGTH = 0.35;
-const int SSR_STEPS = 24;
+// Superficie de cima vista de fora: 0 = coeficientes do Photon, 1 = padrao (mais turva).
+#ifndef WATER_TURBIDITY
+#define WATER_TURBIDITY 1.0
+#endif
+const int BLUR_SAMPLES = 6;
+#ifndef REFRACTION_STRENGTH
+#define REFRACTION_STRENGTH 0.35
+#endif
+#ifndef WATER_SSR
+#define WATER_SSR 1
+#endif
+#ifndef SSR_STEPS
+#define SSR_STEPS 24
+#endif
 const int SSR_REFINE = 4;
 
 vec3 viewAt(vec2 uv, float d) {
@@ -70,6 +82,9 @@ bool sceneZ(vec2 uv, vec2 size, out float z) {
 // por tras de um objeto proximo segue marchando em vez de virar um reflexo esticado.
 vec4 traceSsr(vec3 origin, vec3 dir, float dither, vec2 size, out float hitDist) {
     hitDist = 0.0;
+#if WATER_SSR == 0
+    return vec4(0.0); // sem SSR: so o ceu de fallback
+#endif
     float backward = smoothstep(0.5, 0.9, dir.z); // rumo a camera: tela so tem as faces da frente
     if (backward >= 1.0) return vec4(0.0);
     float stepLen = 0.12 + 0.01 * length(origin);
@@ -102,6 +117,37 @@ vec4 traceSsr(vec3 origin, vec3 dir, float dither, vec2 size, out float hitDist)
         stepLen *= 1.22;
     }
     return vec4(0.0);
+}
+
+// O pixel mostra algo por tras da agua: exclui margem seca, parte emersa de entidades, gelo/vidro e a mao.
+bool underWaterAt(ivec2 p, out float type) {
+    float w = texelFetch(u_TransData, p, 0).w;
+    type = floor(w);
+    return (type == 1.0 || type == 4.0) && texelFetch(u_HdrTex, p, 0).a >= 0.5;
+}
+
+// Fundo difuso: desfoque que cresce com a espessura, so com pixels sob a mesma superficie de agua.
+vec3 blurBottom(vec3 center, vec2 uv, vec2 size, float thickness, float tDist, float surfY) {
+    float t2 = sqr(thickness);
+    float radius = 0.22 * WATER_TURBIDITY * t2 / (t2 + 16.0); // em blocos
+    float radiusPx = min(radius * 0.5 * u_Proj[1][1] * size.y / max(tDist, 1.0), 0.012 * size.y);
+    if (radiusPx < 0.5) return center;
+    float dither = ign(gl_FragCoord.xy + u_FrameOffset);
+    vec3 sum = center;
+    float weight = 1.0;
+    for (int i = 0; i < BLUR_SAMPLES; ++i) {
+        float a = (float(i) + dither) * 2.39996323 + tau * dither;
+        vec2 p = uv * size + vec2(cos(a), sin(a)) * radiusPx * sqrt((float(i) + 0.5) / float(BLUR_SAMPLES));
+        if (any(lessThan(p, vec2(0.0))) || any(greaterThanEqual(p, size))) continue;
+        ivec2 q = ivec2(p);
+        float type;
+        if (!underWaterAt(q, type) || type != 1.0) continue;
+        vec3 s = viewAt((vec2(q) + 0.5) / size, texelFetch(u_TransDepth, q, 0).r);
+        if (abs((mat3(u_InvView) * s).y - surfY) > 0.3) continue; // outra lamina d'agua
+        sum += texelFetch(u_HdrTex, q, 0).rgb;
+        weight += 1.0;
+    }
+    return sum / weight;
 }
 
 // Camada frontal dos blocos de mod sobre o translucido resolvido, com nevoa pela distancia do proprio bloco.
@@ -181,13 +227,18 @@ void main() {
         return;
     }
 
+    // Turbidez, reflexo e refracao reforcados so na superficie de cima: tuneis secos e aquarios veem pelas outras faces.
+    bool top = isWater && !fromBelow && geoN.y > 0.5;
+
     // Refracao: desloca pela inclinacao das ondas, so se o ponto refratado ainda estiver atras da superficie.
     float oDepth = texelFetch(u_DepthTex, px, 0).r;
     float oDist = oDepth < 1.0 ? length(viewAt(v_Uv, oDepth)) : 1e3;
-    vec2 refrUv = v_Uv + (Nv.xy - geoNv.xy) * clamp(oDist - tDist, 0.0, 2.0) * REFRACTION_STRENGTH / max(tDist, 1.0);
+    vec2 refrUv = v_Uv + (Nv.xy - geoNv.xy) * clamp(oDist - tDist, 0.0, top ? 4.0 : 2.0) * REFRACTION_STRENGTH / max(tDist, 1.0);
     float rDepth = texture(u_DepthTex, refrUv).r;
     float rDist = rDepth < 1.0 ? length(viewAt(refrUv, rDepth)) : 1e3;
     if (clamp01(refrUv) != refrUv || rDist < tDist) { refrUv = v_Uv; rDist = oDist; }
+    float refrType;
+    if (top && !underWaterAt(ivec2(refrUv * size), refrType)) { refrUv = v_Uv; rDist = oDist; }
     vec3 refracted = texture(u_HdrTex, refrUv).rgb;
     float bDepth = texture(u_BackDepth, refrUv).r;
     float bDist = bDepth < 1.0 ? length(viewAt(refrUv, bDepth)) : 1e3;
@@ -202,6 +253,8 @@ void main() {
         // Agua distante (draw_distant_water do Photon): sem refracao, espessura ate o fundo do LOD.
         refracted = bg;
         thickness = lodDist.y;
+    } else if (top && WATER_TURBIDITY > 0.0) {
+        refracted = blurBottom(refracted, refrUv, size, thickness, tDist, (mat3(u_InvView) * viewPos).y);
     }
 
     // Reflexo: SSR com ceu (ocluido pelo skylight) quando o raio sai da tela.
@@ -217,6 +270,7 @@ void main() {
     float NoV = clamp01(dot(N, -rayDirW));
     float f0 = isWater ? 0.02 : 0.04;
     float F = (type > 2.5 && !lodWater) ? 0.0 : f0 + (1.0 - f0) * pow5(1.0 - NoV);
+    if (top) F = 0.03 + 0.97 * sqr(sqr(1.0 - NoV));
 
     float skylight = max(eye_skylight, linear_step(16.0, 64.0, tDist));
     mat2x3 fog = vanilla ? vanilla_fog(tDist)
@@ -224,10 +278,12 @@ void main() {
 
     vec3 color;
     if (isWater) {
-        vec3 ext = WATER_ABSORPTION + WATER_SCATTERING;
+        float turbidity = top ? WATER_TURBIDITY : 0.0;
+        float scattering = WATER_SCATTERING + 0.025 * turbidity;
+        vec3 ext = WATER_ABSORPTION * (1.0 + 0.15 * turbidity) + scattering;
         float dist = max(thickness, 2.0 - cube(sl)); // distancia minima: agua sempre visivel
         vec3 T = exp(-ext * dist);
-        vec3 albedo = WATER_SCATTERING / ext;
+        vec3 albedo = scattering / ext;
         vec3 msf = 0.84 * albedo;
         float LoV = dot(ph_light_dir(), rayDirW);
         // Luz direta pela superficie (sombra da superficie) atenuada pela profundidade media; ceu isotropico.

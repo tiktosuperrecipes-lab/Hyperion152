@@ -1,9 +1,11 @@
 package com.hyperion.render.gl;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import com.hyperion.core.CpuTimers;
 import net.minecraft.block.Block;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
@@ -69,6 +71,12 @@ public final class BlockLightVolume {
 
     /** Thread principal (contexto GL): envia o resultado pronto e agenda nova propagacao quando preciso. */
     public static void update(World world, double camX, double camY, double camZ) {
+        long t0 = System.nanoTime();
+        updateImpl(world, camX, camY, camZ);
+        CpuTimers.add(CpuTimers.LIGHT, System.nanoTime() - t0);
+    }
+
+    private static void updateImpl(World world, double camX, double camY, double camZ) {
         ByteBuffer res = ready;
         if (res != null) {
             ready = null;
@@ -119,58 +127,70 @@ public final class BlockLightVolume {
         return ms;
     }
 
-    // Mesma ordem (x, z, y) e mesmo resultado de Chunk.getBlockID, lendo os arrays da secao direto.
+    /** Emissores achados no snapshot: (ordem original x,z,y) << 12 | id, para ordenar e cortar como antes. */
+    private static int[] emitFound = new int[MAX_EMITTERS * 2];
+
+    // Mesmo resultado de Chunk.getBlockID, lendo os arrays da secao direto. Varre por coluna de chunk e y, z, x
+    // (acesso sequencial aos arrays); os emissores voltam para a ordem antiga (x, z, y) antes do corte em MAX_EMITTERS.
     private static void snapshot(World world) {
-        emitCount = 0;
-        int lastCx = Integer.MIN_VALUE, lastCz = Integer.MIN_VALUE;
-        Chunk ch = null;
-        for (int x = 0; x < G; x++) {
-            int wx = jobX + x;
-            for (int z = 0; z < G; z++) {
-                int wz = jobZ + z;
-                int ccx = wx >> 4, ccz = wz >> 4;
-                if (ccx != lastCx || ccz != lastCz) {
-                    lastCx = ccx; lastCz = ccz;
-                    ch = world.blockExists(wx, 64, wz) ? world.getChunkFromBlockCoords(wx, wz) : null;
-                }
+        int found = 0;
+        int ccx0 = jobX >> 4, ccx1 = (jobX + G - 1) >> 4, ccz0 = jobZ >> 4, ccz1 = (jobZ + G - 1) >> 4;
+        for (int ccz = ccz0; ccz <= ccz1; ccz++) {
+            int z0 = Math.max(jobZ, ccz << 4) - jobZ, z1 = Math.min(jobZ + G, (ccz + 1) << 4) - jobZ;
+            for (int ccx = ccx0; ccx <= ccx1; ccx++) {
+                int x0 = Math.max(jobX, ccx << 4) - jobX, x1 = Math.min(jobX + G, (ccx + 1) << 4) - jobX;
+                Chunk ch = world.blockExists(ccx << 4, 64, ccz << 4) ? world.getChunkFromChunkCoords(ccx, ccz) : null;
                 ExtendedBlockStorage[] storages = ch != null ? ch.getBlockStorageArray() : null;
-                int colIdx = ((wz & 15) << 4) | (wx & 15);
-                int lastSec = Integer.MIN_VALUE;
-                byte[] lsb = null, msb = null;
                 for (int y = 0; y < G; y++) {
-                    int wy = jobY + y, idx = (y * G + z) * G + x;
-                    int id = 0;
+                    int wy = jobY + y;
+                    byte[] lsb = null, msb = null;
                     if (storages != null && wy >= 0 && wy < 256) {
                         int sec = wy >> 4;
-                        if (sec != lastSec) {
-                            lastSec = sec;
-                            ExtendedBlockStorage ebs = sec < storages.length ? storages[sec] : null;
-                            lsb = ebs != null ? ebs.getBlockLSBArray() : null;
-                            NibbleArray m = ebs != null ? ebs.getBlockMSBArray() : null;
-                            msb = m != null ? m.data : null;
-                        }
-                        if (lsb != null) {
-                            int li = ((wy & 15) << 8) | colIdx;
-                            id = lsb[li] & 255;
-                            if (msb != null) id |= ((msb[li >> 1] >> ((li & 1) << 2)) & 15) << 8;
-                        }
+                        ExtendedBlockStorage ebs = sec < storages.length ? storages[sec] : null;
+                        lsb = ebs != null ? ebs.getBlockLSBArray() : null;
+                        NibbleArray m = ebs != null ? ebs.getBlockMSBArray() : null;
+                        msb = m != null ? m.data : null;
                     }
-                    if (id <= 0 || id >= Block.blocksList.length || Block.blocksList[id] == null) {
-                        OPACITY[idx] = 1;
-                        continue;
-                    }
-                    int op = Block.lightOpacity[id];
-                    OPACITY[idx] = (byte) (op >= 15 ? 0 : Math.max(1, op));
-                    if (Block.lightValue[id] > 0 && emitCount < MAX_EMITTERS) {
-                        EMIT_IDX[emitCount] = idx;
-                        EMIT_ID[emitCount++] = id;
+                    int lyBase = (wy & 15) << 8;
+                    for (int z = z0; z < z1; z++) {
+                        int row = (y * G + z) * G;
+                        int liRow = lyBase | (((jobZ + z) & 15) << 4);
+                        for (int x = x0; x < x1; x++) {
+                            int idx = row + x;
+                            int id = 0;
+                            if (lsb != null) {
+                                int li = liRow | ((jobX + x) & 15);
+                                id = lsb[li] & 255;
+                                if (msb != null) id |= ((msb[li >> 1] >> ((li & 1) << 2)) & 15) << 8;
+                            }
+                            if (id <= 0 || id >= Block.blocksList.length || Block.blocksList[id] == null) {
+                                OPACITY[idx] = 1;
+                                continue;
+                            }
+                            int op = Block.lightOpacity[id];
+                            OPACITY[idx] = (byte) (op >= 15 ? 0 : Math.max(1, op));
+                            if (Block.lightValue[id] > 0) {
+                                if (found == emitFound.length) emitFound = Arrays.copyOf(emitFound, found << 1);
+                                emitFound[found++] = (((x * G + z) * G + y) << 12) | (id & 4095);
+                            }
+                        }
                     }
                 }
             }
         }
+        if (found > 1) Arrays.sort(emitFound, 0, found);
+        int n = Math.min(found, MAX_EMITTERS);
+        for (int e = 0; e < n; e++) {
+            int k = emitFound[e], ord = k >>> 12;
+            int y = ord % G, z = (ord / G) % G, x = ord / (G * G);
+            EMIT_IDX[e] = (y * G + z) * G + x;
+            EMIT_ID[e] = k & 4095;
+        }
+        emitCount = n;
     }
 
     // ---- thread de trabalho ----
+    private static ByteBuffer outBuf;
     private static final float[] ACC = new float[NG * 4];
     private static final int[] STAMP = new int[NG];
     private static final byte[] LEVEL = new byte[NG];
@@ -187,7 +207,10 @@ public final class BlockLightVolume {
             float[] col = LightColors.of(id);
             floodFrom(EMIT_IDX[e], Math.min(15, Block.lightValue[id]), col, e + 1);
         }
-        ByteBuffer out = BufferUtils.createByteBuffer(N * 4);
+        // Um buffer so: o proximo job so comeca depois que a thread principal enviou este (glTexSubImage3D copia).
+        if (outBuf == null) outBuf = BufferUtils.createByteBuffer(N * 4);
+        ByteBuffer out = outBuf;
+        out.clear();
         for (int o = 0; o < N; o++) {
             int ox = o % SIZE, oz = (o / SIZE) % SIZE, oy = o / (SIZE * SIZE);
             int i = ((oy + PAD) * G + oz + PAD) * G + ox + PAD;

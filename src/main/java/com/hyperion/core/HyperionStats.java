@@ -22,6 +22,7 @@ public final class HyperionStats {
 
     private static volatile double avgServerTickMs = 0.0D;
     private static long serverTickStartNs = 0L;
+    private static volatile long serverTickMaxNs = 0L;
 
     private HyperionStats() {
     }
@@ -46,7 +47,9 @@ public final class HyperionStats {
         if (serverTickStartNs == 0L) {
             return;
         }
-        double ms = (System.nanoTime() - serverTickStartNs) / 1000000.0D;
+        long ns = System.nanoTime() - serverTickStartNs;
+        if (ns > serverTickMaxNs) serverTickMaxNs = ns;
+        double ms = ns / 1000000.0D;
         avgServerTickMs = avgServerTickMs == 0.0D ? ms : (avgServerTickMs * 0.95D + ms * 0.05D);
     }
 
@@ -81,6 +84,13 @@ public final class HyperionStats {
         int idx = (int) Math.floor((count - 1) * 0.99D);
         long worstNs = copy[idx];
         return worstNs <= 0L ? 0.0D : 1000000000.0D / (double) worstNs;
+    }
+
+    /** Pior tick do servidor desde a ultima leitura (diagnostico do F3). */
+    public static long consumeServerTickMaxNs() {
+        long v = serverTickMaxNs;
+        serverTickMaxNs = 0L;
+        return v;
     }
 
     public static double getAvgServerTickMs() {

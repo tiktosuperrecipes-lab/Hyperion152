@@ -16,6 +16,7 @@ out vec4 fragColor;
 
 #include "ph_common.glsl"
 #include "ph_lighting.glsl"
+#define PH_SHADOW_NO_EDGE // entidades fora da grade de blocos: sem a correcao de borda
 #include "ph_shadows.glsl"
 
 void main() {

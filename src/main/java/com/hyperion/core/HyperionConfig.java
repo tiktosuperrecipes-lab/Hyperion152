@@ -37,6 +37,33 @@ public final class HyperionConfig {
     public static int dofStrength = 4;
     public static boolean enableMotionBlur = false;
     public static int motionBlurStrength = 50;
+    // Opcoes do Photon (Fase B): padroes = valores originais dos shaders (ShaderDefines so emite o que difere).
+    public static int shadowSamples = 12;
+    public static int shadowSoftness = 100;
+    public static int cloudShadowStrength = 80;
+    public static boolean enableEntityShadows = true;
+    public static boolean enableGtao = true;
+    public static int gtaoSlices = 2;
+    public static int vlSteps = 12;
+    public static int blockLightIntensity = 100;
+    public static int emissionIntensity = 100;
+    public static boolean enableColoredLight = true;
+    public static int cloudQuality = 2;
+    public static boolean enableCirrus = true;
+    public static boolean enableAurora = true;
+    public static boolean enableRainbow = true;
+    public static boolean enableSsr = true;
+    public static int ssrSteps = 24;
+    public static int refractionStrength = 100;
+    public static int waveDetail = 3;
+    public static int waterTurbidity = 100;
+    public static int waveStrength = 100;
+    public static boolean enableFxaa = true;
+    public static boolean enableBloom = true;
+    public static int bloomIntensity = 100;
+    public static int exposureBias = 0;
+    public static int saturation = 100;
+    public static int contrast = 105;
 
     public static boolean enableLodRenderer = true;
     public static int lodDistanceChunks = 64;
@@ -51,7 +78,10 @@ public final class HyperionConfig {
 
     /** Threads de meshing: o valor configurado, ou no auto nucleos - 3 (cliente, servidor integrado, LOD/IO), entre 2 e 6. */
     public static int effectiveMeshingThreads() {
-        if (meshingThreads > 0) return meshingThreads;
+        return meshingThreads > 0 ? meshingThreads : autoMeshingThreads();
+    }
+
+    public static int autoMeshingThreads() {
         int n = Runtime.getRuntime().availableProcessors() - 3;
         return n < 2 ? 2 : (n > 6 ? 6 : n);
     }
@@ -101,6 +131,32 @@ public final class HyperionConfig {
         dofStrength = getInt(props, "shader.dofStrength", dofStrength, 1, 10);
         enableMotionBlur = getBool(props, "shader.motionBlur", enableMotionBlur);
         motionBlurStrength = getInt(props, "shader.motionBlurStrength", motionBlurStrength, 10, 100);
+        shadowSamples = getInt(props, "shader.shadowSamples", shadowSamples, 6, 24);
+        shadowSoftness = getInt(props, "shader.shadowSoftness", shadowSoftness, 0, 300);
+        cloudShadowStrength = getInt(props, "shader.cloudShadow", cloudShadowStrength, 0, 100);
+        enableEntityShadows = getBool(props, "shader.entityShadows", enableEntityShadows);
+        enableGtao = getBool(props, "shader.gtao", enableGtao);
+        gtaoSlices = getInt(props, "shader.gtaoSlices", gtaoSlices, 1, 4);
+        vlSteps = getInt(props, "shader.vlSteps", vlSteps, 6, 24);
+        blockLightIntensity = getInt(props, "shader.blockLight", blockLightIntensity, 25, 200);
+        emissionIntensity = getInt(props, "shader.emission", emissionIntensity, 0, 200);
+        enableColoredLight = getBool(props, "shader.coloredLight", enableColoredLight);
+        cloudQuality = getInt(props, "shader.cloudQuality", cloudQuality, 0, 3);
+        enableCirrus = getBool(props, "shader.cirrus", enableCirrus);
+        enableAurora = getBool(props, "shader.aurora", enableAurora);
+        enableRainbow = getBool(props, "shader.rainbow", enableRainbow);
+        enableSsr = getBool(props, "shader.ssr", enableSsr);
+        ssrSteps = getInt(props, "shader.ssrSteps", ssrSteps, 8, 48);
+        refractionStrength = getInt(props, "shader.refraction", refractionStrength, 0, 200);
+        waveDetail = getInt(props, "shader.waveDetail", waveDetail, 1, 6);
+        waterTurbidity = getInt(props, "shader.waterTurbidity", waterTurbidity, 0, 200);
+        waveStrength = getInt(props, "shader.waveStrength", waveStrength, 0, 200);
+        enableFxaa = getBool(props, "shader.fxaa", enableFxaa);
+        enableBloom = getBool(props, "shader.bloom", enableBloom);
+        bloomIntensity = getInt(props, "shader.bloomIntensity", bloomIntensity, 0, 300);
+        exposureBias = getInt(props, "shader.exposureBias", exposureBias, -8, 8);
+        saturation = getInt(props, "shader.saturation", saturation, 0, 200);
+        contrast = getInt(props, "shader.contrast", contrast, 80, 150);
 
         enableLodRenderer = getBool(props, "lod.enabled", enableLodRenderer);
         lodDistanceChunks = getInt(props, "lod.distanceChunks", lodDistanceChunks, 16, 256);
@@ -141,6 +197,32 @@ public final class HyperionConfig {
         props.setProperty("shader.dofStrength", String.valueOf(dofStrength));
         props.setProperty("shader.motionBlur", String.valueOf(enableMotionBlur));
         props.setProperty("shader.motionBlurStrength", String.valueOf(motionBlurStrength));
+        props.setProperty("shader.shadowSamples", String.valueOf(shadowSamples));
+        props.setProperty("shader.shadowSoftness", String.valueOf(shadowSoftness));
+        props.setProperty("shader.cloudShadow", String.valueOf(cloudShadowStrength));
+        props.setProperty("shader.entityShadows", String.valueOf(enableEntityShadows));
+        props.setProperty("shader.gtao", String.valueOf(enableGtao));
+        props.setProperty("shader.gtaoSlices", String.valueOf(gtaoSlices));
+        props.setProperty("shader.vlSteps", String.valueOf(vlSteps));
+        props.setProperty("shader.blockLight", String.valueOf(blockLightIntensity));
+        props.setProperty("shader.emission", String.valueOf(emissionIntensity));
+        props.setProperty("shader.coloredLight", String.valueOf(enableColoredLight));
+        props.setProperty("shader.cloudQuality", String.valueOf(cloudQuality));
+        props.setProperty("shader.cirrus", String.valueOf(enableCirrus));
+        props.setProperty("shader.aurora", String.valueOf(enableAurora));
+        props.setProperty("shader.rainbow", String.valueOf(enableRainbow));
+        props.setProperty("shader.ssr", String.valueOf(enableSsr));
+        props.setProperty("shader.ssrSteps", String.valueOf(ssrSteps));
+        props.setProperty("shader.refraction", String.valueOf(refractionStrength));
+        props.setProperty("shader.waveDetail", String.valueOf(waveDetail));
+        props.setProperty("shader.waterTurbidity", String.valueOf(waterTurbidity));
+        props.setProperty("shader.waveStrength", String.valueOf(waveStrength));
+        props.setProperty("shader.fxaa", String.valueOf(enableFxaa));
+        props.setProperty("shader.bloom", String.valueOf(enableBloom));
+        props.setProperty("shader.bloomIntensity", String.valueOf(bloomIntensity));
+        props.setProperty("shader.exposureBias", String.valueOf(exposureBias));
+        props.setProperty("shader.saturation", String.valueOf(saturation));
+        props.setProperty("shader.contrast", String.valueOf(contrast));
 
         props.setProperty("lod.enabled", String.valueOf(enableLodRenderer));
         props.setProperty("lod.distanceChunks", String.valueOf(lodDistanceChunks));

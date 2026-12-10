@@ -1,6 +1,7 @@
 package com.hyperion.render.gl;
 
 import java.nio.IntBuffer;
+import com.hyperion.core.CpuTimers;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockFire;
 import net.minecraft.client.renderer.RenderBlocks;
@@ -34,6 +35,9 @@ public class RegionBuffer {
 
     private final SolidPassBuffer solidPass = new SolidPassBuffer();
     private final PassBuffer transPass = new PassBuffer();
+    /** Fila de upload (TerrainWork): quadro em que entrou e se veio de edicao do jogador. */
+    int pendingSinceFrame;
+    boolean uploadUrgent;
     private final int[][] fallbackCoords = new int[SLOTS][];
     private final int[] fallbackSlotMasks = new int[SLOTS];
 
@@ -389,6 +393,7 @@ public class RegionBuffer {
             GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) vboCapacityInts * 4L, GL15.GL_STATIC_DRAW);
             GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, buf);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            CpuTimers.count(CpuTimers.C_UP_BYTES, totalInts << 2);
         }
 
         void destroy() {
@@ -434,6 +439,7 @@ public class RegionBuffer {
             GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) vboCapacityInts * 4L, GL15.GL_STATIC_DRAW);
             GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, buf);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            CpuTimers.count(CpuTimers.C_UP_BYTES, totalInts << 2);
         }
 
         void destroy() {

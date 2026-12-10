@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionConfig;
 import com.hyperion.gui.GuiHyperionVideo;
 import com.hyperion.render.gl.AnimatedTexTracker;
@@ -13,6 +14,7 @@ import com.hyperion.render.gl.GlCapabilities;
 import com.hyperion.render.gl.PhotonAtmosphere;
 import com.hyperion.render.gl.EntityShading;
 import com.hyperion.render.gl.FrameState;
+import com.hyperion.render.gl.GpuTimers;
 import com.hyperion.render.gl.PostProcessRenderer;
 import com.hyperion.render.gl.TerrainRenderer;
 import com.hyperion.render.gl.VisibilityCuller;
@@ -37,7 +39,6 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 public final class RenderHooks {
 
-    private static final int BTN_HYPERION_ID = 900;
     private static final int BTN_CLEAR_LOD_ID = 901;
     private static final int MAX_TE_SEED_PER_SYNC = 4;
     private static final long TE_SEED_BUDGET_NS = 400000L;
@@ -73,6 +74,7 @@ public final class RenderHooks {
     /** Antes do glClear de profundidade da mao: guarda o mundo e desenha a mao no pipeline. */
     public static void hookRenderWorldComposite(float partialTicks) {
         EntityShading.end();
+        GpuTimers.mark(GpuTimers.MISC);
         PostProcessRenderer.beforeHand();
         EntityShading.begin(true);
     }
@@ -113,8 +115,10 @@ public final class RenderHooks {
             FrameState.beginFrame();
             PhotonAtmosphere.clearSceneColor();
         }
+        if (pass == 0) GpuTimers.mark(GpuTimers.SKY);
         if (pass == 0 && HyperionConfig.enableLodRenderer) {
             LodRenderer.render(viewer, partialTicks);
+            GpuTimers.mark(GpuTimers.LOD);
         }
         if (pass != 0) EntityShading.end();
         if (HyperionConfig.enableGlRenderer) {
@@ -124,6 +128,12 @@ public final class RenderHooks {
             if (res >= 0) return res;
         }
         return -1;
+    }
+
+    /** Sem a sombra redonda vanilla quando as entidades ja projetam sombra real no shadow map. */
+    public static boolean hookSkipVanillaShadow() {
+        return HyperionConfig.enableEntityShadows && TerrainRenderer.isActive()
+                && TerrainRenderer.isShadowReadyThisFrame();
     }
 
     public static boolean hookShouldSkipEntity(Entity entity) {
@@ -154,6 +164,14 @@ public final class RenderHooks {
 
     @SuppressWarnings({ "rawtypes", "unchecked" })
     public static boolean hookUpdateRenderers(RenderGlobal rg, EntityLiving viewer, boolean flag) {
+        long t0 = System.nanoTime();
+        boolean res = updateRenderersImpl(rg, viewer);
+        CpuTimers.add(CpuTimers.TE, System.nanoTime() - t0);
+        return res;
+    }
+
+    @SuppressWarnings({ "rawtypes", "unchecked" })
+    private static boolean updateRenderersImpl(RenderGlobal rg, EntityLiving viewer) {
         hookUpdateCalls++;
         if (!HyperionConfig.enableGlRenderer || !TerrainRenderer.isActive() || rg == null) return false;
         Minecraft mc = Minecraft.getMinecraft();
@@ -374,15 +392,23 @@ public final class RenderHooks {
         return animatingTerrainAtlas && HyperionConfig.enableGlRenderer && !AnimatedTexTracker.shouldAnimate(sprite);
     }
 
+    /** Substitui a tela de video vanilla pelo menu unificado, voltando para a tela que a abriu. */
     public static void hookVideoGuiInit(GuiScreen screen) {
-        addScreenButton(screen, new GuiButton(BTN_HYPERION_ID, screen.width - 110, 6, 104, 20, "Hyperion Opts..."));
+        GuiScreen parent = null;
+        Field[] fields = screen.getClass().getDeclaredFields();
+        for (int i = 0; i < fields.length; i++) {
+            if (GuiScreen.class.isAssignableFrom(fields[i].getType())) {
+                try {
+                    fields[i].setAccessible(true);
+                    parent = (GuiScreen) fields[i].get(screen);
+                } catch (Throwable ignored) {}
+                break;
+            }
+        }
+        Minecraft.getMinecraft().displayGuiScreen(new GuiHyperionVideo(parent));
     }
 
     public static boolean hookVideoGuiAction(GuiScreen screen, GuiButton button) {
-        if (button != null && button.id == BTN_HYPERION_ID) {
-            Minecraft.getMinecraft().displayGuiScreen(new GuiHyperionVideo(screen));
-            return true;
-        }
         return false;
     }
 

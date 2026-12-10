@@ -148,6 +148,11 @@ final class LodCells {
         has1[ci] = true;
         hi1[ci] = top;
         lo1[ci] = Math.round((float) sumBottom / nLayer);
+        if (has0[ci]) {
+            boolean bush = nLeaves >= nFloat && step > 1
+                    && (step > 8 || (!hasTrunk[ci] && !trunkNear(col, lx0, lz0)));
+            settleGround(ci, nh, bush);
+        }
         top1Col[ci] = avgColor(col, lx0, lz0, WANT_LAYER, 0);
         a1[ci] = LodMesher.pack(nLeaves >= nFloat ? LodMesher.MAT_LEAVES : LodMesher.MAT_GENERIC, sums[3]);
         side1Col[ci] = avgColor(col, lx0, lz0, WANT_LAYER, 1);
@@ -167,6 +172,29 @@ final class LodCells {
             has1[ci] = false;
             top0Face[ci] = has0[ci];
         }
+    }
+
+    /**
+     * Chao sob a camada (hs ja ordenado): so o que fica abaixo dela conta para hi0. A camada so se apoia no chao
+     * se >= 25% das colunas sobem ate ela (paredes, tronco no passo 1); bush = copa sem tronco vira arbusto.
+     */
+    private void settleGround(int ci, int nh, boolean bush) {
+        float lo = lo1[ci];
+        int under = 0;
+        while (under < nh && hs[under] < lo) under++;
+        if (under > 0) hi0[ci] = hs[Math.min(under - 1, (under * 3) / 4)];
+        if (bush) lo1[ci] = hi0[ci];
+        else if ((nh - under) * 4 >= nh) hi0[ci] = lo;
+    }
+
+    /** Tronco nesta celula ou a ate um passo de distancia (mesmo chunk): a copa vizinha nao esta solta. */
+    private boolean trunkNear(LodColumnData col, int lx0, int lz0) {
+        int x0 = Math.max(0, lx0 - step), x1 = Math.min(16, lx0 + 2 * step);
+        int z0 = Math.max(0, lz0 - step), z1 = Math.min(16, lz0 + 2 * step);
+        for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) {
+            if ((col.flags[(z << 4) | x] & LodColumnData.FLAG_TRUNK) != 0) return true;
+        }
+        return false;
     }
 
     private static boolean isFloating(LodColumnData col, int i) {

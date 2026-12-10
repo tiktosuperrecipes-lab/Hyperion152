@@ -25,7 +25,7 @@ import net.minecraft.server.MinecraftServer;
 
 public final class LodStorage {
 
-    private static final int MAGIC = 0x484C4F49; // v3: camadas solidas suspensas e blocos vazados ignorados
+    private static final int MAGIC = 0x484C4F4B; // v5: maior vao da coluna, gelo de construcao vazado
     private static final int MAX_REGIONS_IN_MEM = 64;
     private static final Object LOCK = new Object();
 

@@ -217,7 +217,7 @@ public final class ShadowRenderer {
             }
             GL30.glBindVertexArray(0);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-            EntityShadowCaster.draw(mc, world, camX, camY, camZ, partialTicks, halfExtent);
+            if (HyperionConfig.enableEntityShadows) EntityShadowCaster.draw(mc, world, camX, camY, camZ, partialTicks, halfExtent);
             GL11.glPopMatrix();
             GL11.glEnable(GL11.GL_CULL_FACE);
         }
@@ -355,7 +355,7 @@ public final class ShadowRenderer {
             translucentShadowShader = new ShaderProgram("/hyperion/shaders/shadow_translucent.vert",
                     "/hyperion/shaders/shadow_translucent.frag");
             fallbackShadowShader = new ShaderProgram("/hyperion/shaders/shadow_fallback.vert",
-                    "/hyperion/shaders/shadow_cutout.frag");
+                    "/hyperion/shaders/shadow_fallback.frag");
         }
         if (opaqueShadowShader == null || !opaqueShadowShader.isValid()
                 || cutoutShadowShader == null || !cutoutShadowShader.isValid()

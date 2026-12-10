@@ -3,6 +3,15 @@
 // Requer: ph_common, ph_uniforms, ph_atmosphere, ph_weather; light_color, sky_color, sun_color, moon_color.
 
 uniform float u_Lightning; // clarao de relampago (0..1, queda de 0.75 s)
+#ifndef SKY_CIRRUS
+#define SKY_CIRRUS 1
+#endif
+#ifndef SKY_AURORA
+#define SKY_AURORA 1
+#endif
+#ifndef SKY_RAINBOW
+#define SKY_RAINBOW 1
+#endif
 uniform int u_SkyExtras;   // 0 = sem cirrus/aurora/arco-iris (opcoes)
 
 const float clouds_cirrus_radius = planet_radius + 6000.0;
@@ -21,7 +30,7 @@ float clouds_cirrus_amount(vec3 weather) {
 // rgb = espalhamento, a = transmitancia.
 vec4 draw_cirrus(vec3 ray_dir, vec3 weather) {
     float amount = clouds_cirrus_amount(weather);
-    if (u_SkyExtras == 0 || ray_dir.y < 0.0 || amount < 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
+    if (u_SkyExtras == 0 || SKY_CIRRUS == 0 || ray_dir.y < 0.0 || amount < 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
     float t = intersect_sphere(ray_dir.y, planet_radius, clouds_cirrus_radius).y;
     vec2 coord = ray_dir.xz * t + u_CamPos.xz * 10.0 + ci_wind_velocity * world_age;
 
@@ -75,7 +84,7 @@ vec3 draw_aurora(vec3 ray_dir, float dither) {
     const int steps = 24;
     const float bottom = 1000.0, top = 3000.0, radius = 20000.0;
     float amount = aurora_amount();
-    if (u_SkyExtras == 0 || amount < 0.01 || ray_dir.y <= 0.0) return vec3(0.0);
+    if (u_SkyExtras == 0 || SKY_AURORA == 0 || amount < 0.01 || ray_dir.y <= 0.0) return vec3(0.0);
     float d0 = bottom / ray_dir.y;
     float d1 = min(radius / max(length(ray_dir.xz), 1e-4), top / ray_dir.y);
     if (d0 > d1) return vec3(0.0);
@@ -115,7 +124,7 @@ vec3 draw_single_rainbow(float angle, float a0, float a1) {
 
 vec3 draw_rainbows(vec3 color, vec3 dir, float dist, vec3 weather) {
     float amount = max(wetness, 0.5 * linear_step(0.6, 1.0, weather.y)) * (1.0 - rain_strength);
-    if (u_SkyExtras == 0 || amount < 1e-3 || sun_dir.y < 0.0) return color;
+    if (u_SkyExtras == 0 || SKY_RAINBOW == 0 || amount < 1e-3 || sun_dir.y < 0.0) return color;
     float a = acos(clamp01(-dot(dir, sun_dir)));
     vec3 r1 = draw_single_rainbow(a, 44.0 * degree, 40.0 * degree);
     vec3 r2 = draw_single_rainbow(a, 45.5 * degree, 48.5 * degree);

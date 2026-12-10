@@ -4,7 +4,10 @@ import java.nio.IntBuffer;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockHalfSlab;
+import net.minecraft.block.BlockStairs;
 import net.minecraft.block.material.MapColor;
+import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Icon;
 import net.minecraft.world.World;
@@ -156,9 +159,47 @@ public final class LodExtractor {
                     Block.torchRedstoneIdle, Block.torchRedstoneActive, Block.tripWire, Block.tripWireSource,
                     Block.web, Block.flowerPot, Block.skull };
             for (Block b : list) if (b != null) t[b.blockID] = true;
+            for (int i = 1; i < t.length; i++) {
+                Block b = Block.blocksList[i];
+                if (b != null && !t[i] && isSeeThrough(b)) t[i] = true;
+                else if (b != null && !t[i] && !opaque(b)) {
+                    System.out.println("[Hyperion LOD] nao-opaco mantido solido: id=" + i + " " + b.getUnlocalizedName()
+                            + " " + b.getClass().getSimpleName());
+                }
+            }
             ignored = t;
         }
         return id > 0 && id < t.length && t[id];
+    }
+
+    private static boolean opaque(Block b) {
+        try {
+            return b.isOpaqueCube();
+        } catch (Throwable e) {
+            return true;
+        }
+    }
+
+    /** Regra generica (inclui blocos de mod): vidro, translucidos e modelos vazados nao cubicos. */
+    private static boolean isSeeThrough(Block b) {
+        try {
+            if (b.isOpaqueCube()) return false;
+            Material m = b.blockMaterial;
+            if (m == Material.water || m == Material.lava || m == Material.leaves || m == Material.ice
+                    || m == Material.snow || m == Material.craftedSnow) return false;
+            if (b instanceof BlockHalfSlab || b instanceof BlockStairs) return false;
+            if (m == Material.glass || b.getRenderBlockPass() == 1) return true;
+            switch (b.getRenderType()) {
+                // cubo, fluido, escada, cacto, cama, pistao, bau, caldeirao, portal do end, ovo, tronco, muro, bigorna, quartzo
+                case 0: case 4: case 10: case 13: case 14: case 16: case 17: case 22: case 24: case 26: case 27:
+                case 31: case 32: case 35: case 39:
+                    return false;
+                default:
+                    return true; // cercas, paineis, cabos, TESR (-1) e modelos de mod
+            }
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     public static int getColorForIdMeta(int id, int meta) {
@@ -260,7 +301,9 @@ public final class LodExtractor {
             int y0 = clamp((int) Math.floor(icon.getMinV() * h), 0, h - 1);
             int y1 = clamp((int) Math.ceil(icon.getMaxV() * h), y0 + 1, h);
 
-            long sr = 0L, sg = 0L, sb = 0L;
+            // Media em luz linear (como o Photon ilumina cada texel), devolvida em sRGB.
+            float[] lin = linTable();
+            double sr = 0.0, sg = 0.0, sb = 0.0;
             int count = 0;
             for (int y = y0; y < y1; y++) {
                 int row = y * w;
@@ -268,9 +311,9 @@ public final class LodExtractor {
                     int argb = pixels[row + x];
                     int a = (argb >>> 24) & 0xFF;
                     if (a > 24) {
-                        sr += (argb >> 16) & 0xFF;
-                        sg += (argb >> 8) & 0xFF;
-                        sb += argb & 0xFF;
+                        sr += lin[(argb >> 16) & 0xFF];
+                        sg += lin[(argb >> 8) & 0xFF];
+                        sb += lin[argb & 0xFF];
                         count++;
                     }
                 }
@@ -278,10 +321,26 @@ public final class LodExtractor {
             if (count == 0) {
                 return -1;
             }
-            return (((int) (sr / count)) << 16) | (((int) (sg / count)) << 8) | ((int) (sb / count));
+            return (toSrgb(sr / count) << 16) | (toSrgb(sg / count) << 8) | toSrgb(sb / count);
         } catch (Throwable ignored) {
             return -1;
         }
+    }
+
+    private static float[] LIN;
+
+    private static float[] linTable() {
+        float[] t = LIN;
+        if (t == null) {
+            t = new float[256];
+            for (int i = 0; i < 256; i++) t[i] = (float) Math.pow(i / 255.0, 2.2);
+            LIN = t;
+        }
+        return t;
+    }
+
+    private static int toSrgb(double lin) {
+        return clamp((int) Math.round(Math.pow(lin, 1.0 / 2.2) * 255.0), 0, 255);
     }
 
     private static int paletteColor(int id, int meta) {

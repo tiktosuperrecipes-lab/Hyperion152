@@ -4,6 +4,7 @@ import java.nio.FloatBuffer;
 import java.util.Arrays;
 import java.util.Locale;
 import com.hyperion.core.HyperionConfig;
+import com.hyperion.core.CpuTimers;
 import com.hyperion.core.HyperionStats;
 import com.hyperion.render.lod.LodRenderer;
 import net.minecraft.block.material.Material;
@@ -144,6 +145,7 @@ public final class TerrainRenderer {
         if (world == null || viewer == null) return 0;
         if (world != lastWorld) { reset(); lastWorld = world; }
         if (!ensureShaders()) { VisibilityCuller.reset(); return -1; }
+        if (pass != 0) GpuTimers.mark(GpuTimers.ENTITIES);
 
         double camX = viewer.lastTickPosX + (viewer.posX - viewer.lastTickPosX) * partialTicks;
         double camY = viewer.lastTickPosY + (viewer.posY - viewer.lastTickPosY) * partialTicks;
@@ -163,10 +165,13 @@ public final class TerrainRenderer {
             readFogState(viewer);
             long visStart = System.nanoTime();
             VisibilityCuller.compute(camX, camY, camZ, radius, FRUSTUM);
-            maxVisMs = Math.max(maxVisMs, (System.nanoTime() - visStart) / 1000000.0D);
+            long visNs = System.nanoTime() - visStart;
+            maxVisMs = Math.max(maxVisMs, visNs / 1000000.0D);
+            CpuTimers.add(CpuTimers.VIS, visNs);
             collectAndSortVisible(camX, camY, camZ, camCx, camCz, radius);
             shadowReadyThisFrame = HyperionConfig.enableShaders && ensureRichShaders()
                     && ShadowRenderer.renderShadowPass(mc, world, camX, camY, camZ, (float) partialTicks);
+            GpuTimers.mark(GpuTimers.SHADOW);
         } else if (visTransCount == 0 && visFbTransCount == 0 && !LodRenderer.hasWaterThisFrame()) {
             return 0;
         }
@@ -206,7 +211,7 @@ public final class TerrainRenderer {
         if (useRich) {
             PhotonLightColors.bind(3);
             PhotonLightColors.bindCloudShadow(7);
-            if (pass == 0) BlockLightVolume.update(world, camX, camY, camZ);
+            if (pass == 0 && HyperionConfig.enableColoredLight) BlockLightVolume.update(world, camX, camY, camZ);
             BlockLightVolume.bind(8);
             lightVolX = BlockLightVolume.originRelX(camX);
             lightVolY = BlockLightVolume.originRelY(camY);
@@ -218,9 +223,11 @@ public final class TerrainRenderer {
 
         int drawCalls = 0, drawnRegions = 0;
         if (pass == 0) {
+            GpuTimers.mark(GpuTimers.TERRAIN_PREP);
             if (visOpaqueCount > 0) {
                 ShaderProgram sh = useRich ? shOpaqueShader : opaqueShader;
                 bindCommonUniforms(sh, useRich, wCamX, wCamY, wCamZ, lastTimeSec);
+                GrassSide.applyUniform(sh);
                 for (int i = 0; i < visOpaqueCount; i++) {
                     RegionBuffer reg = visibleOpaque[i];
                     int mask = VisibilityCuller.getRegionVisibleMask(reg.regionX, reg.regionY, reg.regionZ);
@@ -228,6 +235,7 @@ public final class TerrainRenderer {
                     if (d > 0) { drawCalls += d; drawnRegions++; }
                 }
             }
+            GpuTimers.mark(GpuTimers.OPAQUE);
             if (visCutoutCount > 0) {
                 ShaderProgram sh = useRich ? shCutoutShader : cutoutShader;
                 bindCommonUniforms(sh, useRich, wCamX, wCamY, wCamZ, lastTimeSec);
@@ -241,6 +249,7 @@ public final class TerrainRenderer {
             }
             GL20.glUseProgram(0);
             GL30.glBindVertexArray(0);
+            GpuTimers.mark(GpuTimers.CUTOUT);
         } else if (visTransCount > 0 || LodRenderer.hasWaterThisFrame()) {
             ShaderProgram sh = useRich ? shWaterShader : opaqueShader;
             boolean gbuf = useRich && PostProcessRenderer.beginTranslucentPass();
@@ -338,9 +347,11 @@ public final class TerrainRenderer {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
         }
+        GpuTimers.mark(pass == 0 ? GpuTimers.FALLBACK : GpuTimers.TRANSLUCENT);
         long fbEnd = System.nanoTime();
         long fbPassNs = fbEnd - fbStart;
         frameFbSpentNs += fbPassNs;
+        CpuTimers.add(CpuTimers.FB, fbPassNs);
         maxFbMs = Math.max(maxFbMs, fbPassNs / 1000000.0D);
         maxDrawMs = Math.max(maxDrawMs, (fbEnd - drawStart) / 1000000.0D);
 
@@ -383,7 +394,7 @@ public final class TerrainRenderer {
             RealChunkMask.applyFade(sh, REAL_MASK_UNIT, lastCamX, lastCamZ);
             sh.setUniform1i("u_Debug", DebugView.mode());
             sh.setUniform1i("u_LightVolume", 8);
-            sh.setUniform1i("u_LightVolumeValid", BlockLightVolume.isValid() ? 1 : 0);
+            sh.setUniform1i("u_LightVolumeValid", HyperionConfig.enableColoredLight && BlockLightVolume.isValid() ? 1 : 0);
             sh.setUniform3f("u_LightVolumeOrigin", lightVolX, lightVolY, lightVolZ);
             sh.setUniform1f("u_ShadowDepthRange", ShadowRenderer.getDepthRangeBlocks());
             sh.setUniform3f("u_CloudShadowDir",

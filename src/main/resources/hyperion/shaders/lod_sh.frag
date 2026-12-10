@@ -58,8 +58,13 @@ void main() {
         vec3 T = abs(N.y) > 0.5 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N));
         vec3 B = normalize(cross(T, N));
         vec3 wp = v_RelPos + u_NoiseOrigin;
-        float noise = texture(u_LodNoise, vec2(dot(wp, T), dot(wp, B)) * 0.2).x;
-        albedo = clamp01(albedo * (noise * 0.25 + 0.85));
+        vec2 uv = vec2(dot(wp, T), dot(wp, B));
+        // Duas escalas (manchas grandes + detalhe de bloco), media ~1 para nao mudar o tom.
+        float n1 = texture(u_LodNoise, uv * 0.2).x;
+        float n2 = texture(u_LodNoise, (floor(uv) + 0.5) * 0.37).x; // constante por bloco, como textura pixelada
+        float detail = mat == 1 ? 0.45 : 0.18; // copas: variacao forte de folha por bloco
+        float fade = clamp(1.0 - v_Dist / 768.0, 0.35, 1.0); // ao longe some (evita cintilacao)
+        albedo = clamp01(albedo * (n1 * 0.25 + 0.875) * (1.0 + (n2 - 0.5) * detail * fade));
     }
 
     // LOD: sem luz de bloco e sem shadow map; luz do ceu da coluna + sombra das nuvens. Folhas = material 5 (SSS).

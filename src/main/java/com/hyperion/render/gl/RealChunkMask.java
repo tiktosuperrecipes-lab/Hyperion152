@@ -30,6 +30,8 @@ public final class RealChunkMask {
 
     private static final boolean[] EDGE = new boolean[SIZE * SIZE];
     private static final int[] DIST = new int[SIZE * SIZE];
+    private static final boolean[] REAL = new boolean[SIZE * SIZE];
+    private static final int[] INSIDE = new int[SIZE * SIZE];
     private static final ByteBuffer BUF = BufferUtils.createByteBuffer(SIZE * SIZE);
     private static int tex = 0;
     private static int centerCx, centerCz, radius = -1, version = -1, covVersion = -1;
@@ -54,7 +56,8 @@ public final class RealChunkMask {
         centerCx = camCx; centerCz = camCz; radius = radiusChunks;
         version = TerrainWork.builtVersion; covVersion = coverageVersion;
 
-        boolean[] real = new boolean[SIZE * SIZE];
+        boolean[] real = REAL;
+        Arrays.fill(real, false);
         LongHashSet built = TerrainWork.builtSubchunks();
         for (int slot = built.nextSlot(0); slot >= 0; slot = built.nextSlot(slot + 1)) {
             long k = built.keyAt(slot);
@@ -72,7 +75,8 @@ public final class RealChunkMask {
             }
         }
         chebyshev(true);
-        int[] inside = DIST.clone();
+        int[] inside = INSIDE;
+        System.arraycopy(DIST, 0, inside, 0, SIZE * SIZE);
         chebyshev(false);
 
         BUF.clear();
@@ -84,7 +88,8 @@ public final class RealChunkMask {
         }
         BUF.flip();
 
-        if (tex == 0) {
+        boolean fresh = tex == 0;
+        if (fresh) {
             tex = GL11.glGenTextures();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
@@ -95,7 +100,8 @@ public final class RealChunkMask {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
         }
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R8, SIZE, SIZE, 0, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, BUF);
+        if (fresh) GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R8, SIZE, SIZE, 0, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, BUF);
+        else GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, SIZE, SIZE, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, BUF);
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
     }
@@ -107,24 +113,37 @@ public final class RealChunkMask {
     private static void chebyshev(boolean toEdge) {
         for (int i = 0; i < SIZE * SIZE; i++) DIST[i] = EDGE[i] == toEdge ? 0 : FAR;
         for (int mz = 0; mz < SIZE; mz++) {
-            for (int mx = 0; mx < SIZE; mx++) relax(mx, mz, -1, -1, 0, -1, 1, -1, -1, 0);
+            for (int mx = 0; mx < SIZE; mx++) relaxFwd(mx, mz);
         }
         for (int mz = SIZE - 1; mz >= 0; mz--) {
-            for (int mx = SIZE - 1; mx >= 0; mx--) relax(mx, mz, 1, 1, 0, 1, -1, 1, 1, 0);
+            for (int mx = SIZE - 1; mx >= 0; mx--) relaxBack(mx, mz);
         }
     }
 
-    private static void relax(int mx, int mz, int... d) {
+    /** Vizinhos ja visitados na varredura direta: (-1,-1) (0,-1) (1,-1) (-1,0). Sem varargs (sem alocacao). */
+    private static void relaxFwd(int mx, int mz) {
         int i = mz * SIZE + mx;
         int best = DIST[i];
         if (best == 0) return;
-        for (int k = 0; k < d.length; k += 2) {
-            int nx = mx + d[k], nz = mz + d[k + 1];
-            if (nx < 0 || nz < 0 || nx >= SIZE || nz >= SIZE) continue;
-            int v = DIST[nz * SIZE + nx] + 1;
-            if (v < best) best = v;
-        }
+        best = nb(mx - 1, mz - 1, best); best = nb(mx, mz - 1, best);
+        best = nb(mx + 1, mz - 1, best); best = nb(mx - 1, mz, best);
         DIST[i] = best;
+    }
+
+    /** Vizinhos da varredura inversa: (1,1) (0,1) (-1,1) (1,0). */
+    private static void relaxBack(int mx, int mz) {
+        int i = mz * SIZE + mx;
+        int best = DIST[i];
+        if (best == 0) return;
+        best = nb(mx + 1, mz + 1, best); best = nb(mx, mz + 1, best);
+        best = nb(mx - 1, mz + 1, best); best = nb(mx + 1, mz, best);
+        DIST[i] = best;
+    }
+
+    private static int nb(int nx, int nz, int best) {
+        if (nx < 0 || nz < 0 || nx >= SIZE || nz >= SIZE) return best;
+        int v = DIST[nz * SIZE + nx] + 1;
+        return v < best ? v : best;
     }
 
     public static boolean isActive() {

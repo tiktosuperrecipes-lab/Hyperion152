@@ -12,12 +12,19 @@ out vec4 fragColor;
 #include "ph_common.glsl"
 #include "ph_grade.glsl"
 
-const float BLOOM_INTENSITY = 0.12;
+#ifndef BLOOM_ENABLED
+#define BLOOM_ENABLED 1
+#endif
+#ifndef BLOOM_INTENSITY
+#define BLOOM_INTENSITY 0.12
+#endif
 
 void main() {
     vec3 color = max0(texture(u_Hdr, v_Uv).rgb);
+#if BLOOM_ENABLED
     vec3 bloom = texture(u_Bloom, v_Uv).rgb;
     color = mix(color, bloom, BLOOM_INTENSITY);
+#endif
     color *= texelFetch(u_Exposure, ivec2(0), 0).r;
     color = photon_display(color);
     color = clamp01(color + (ign(gl_FragCoord.xy + u_FrameOffset) - 0.5) / 255.0);

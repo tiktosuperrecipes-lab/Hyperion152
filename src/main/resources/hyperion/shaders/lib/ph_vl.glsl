@@ -10,7 +10,9 @@ uniform mat4 u_VlShadowMatrix;
 uniform vec3 u_VlLightDir;
 uniform int u_VlActive;
 
-const int VL_STEPS = 12;
+#ifndef VL_STEPS
+#define VL_STEPS 12
+#endif
 const float VL_MAX_DIST = 384.0;
 
 float vl_cloud_shadow(vec3 rel) {

@@ -6,6 +6,9 @@ uniform sampler2D u_Ldr;
 in vec2 v_Uv;
 out vec4 fragColor;
 
+#ifndef FXAA_ENABLED
+#define FXAA_ENABLED 1
+#endif
 const float EDGE_THRESHOLD = 0.125;
 const float EDGE_THRESHOLD_MIN = 0.0312;
 const float SUBPIXEL_QUALITY = 0.75;
@@ -25,6 +28,10 @@ void main() {
     float rMax = max(lM, max(max(lN, lS), max(lE, lW)));
     float rMin = min(lM, min(min(lN, lS), min(lE, lW)));
     float range = rMax - rMin;
+#if FXAA_ENABLED == 0
+    fragColor = vec4(center.rgb, 1.0);
+    return;
+#endif
     if (range < max(EDGE_THRESHOLD_MIN, rMax * EDGE_THRESHOLD)) {
         fragColor = vec4(center.rgb, 1.0);
         return;

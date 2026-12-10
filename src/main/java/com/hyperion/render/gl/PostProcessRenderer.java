@@ -93,6 +93,7 @@ public final class PostProcessRenderer {
         if (mc == null || mc.displayWidth <= 0 || mc.displayHeight <= 0) return;
         if (!ensureResources(mc.displayWidth, mc.displayHeight)) return;
 
+        GpuTimers.mark(GpuTimers.PRE);
         savedPrevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, sceneFbo);
         if (sceneCovTex != 0) {
@@ -115,6 +116,7 @@ public final class PostProcessRenderer {
         if (!activeThisFrame || compositeDoneThisFrame) return;
         compositeDoneThisFrame = true;
         activeThisFrame = false;
+        GpuTimers.mark(GpuTimers.HAND);
         boolean photon = PhotonAtmosphere.isActive();
         PhotonAtmosphere.endFrame();
 
@@ -158,7 +160,8 @@ public final class PostProcessRenderer {
 
         // 0. Cores de luz do quadro (lidas pelo terreno/LOD)
         PhotonAtmosphere.bindTextures(2, 3, 4, 5);
-        PhotonLightColors.render(2, 3, 4, 5, (float) camX, (float) camY, (float) camZ, photon);
+        boolean clouds = mc.gameSettings.clouds;
+        PhotonLightColors.render(2, 3, 4, 5, (float) camX, (float) camY, (float) camZ, photon && clouds);
 
         // 1. Half-res: SSAO + Nuvens Volumetricas
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, envFbo);
@@ -176,7 +179,7 @@ public final class PostProcessRenderer {
         envShader.setUniformMatrix4("u_Proj", prBuf);
         envShader.setUniformMatrix4("u_InvView", INV_MV_BUF);
         envShader.setUniform3f("u_CamPos", (float) camX, (float) camY, (float) camZ);
-        envShader.setUniform1i("u_EnableClouds", photon || PhotonAtmosphere.isUnderwaterSky() ? 1 : 0);
+        envShader.setUniform1i("u_EnableClouds", clouds && (photon || PhotonAtmosphere.isUnderwaterSky()) ? 1 : 0);
         envShader.setUniform2f("u_TexelSize", 1.0F / (float) hw, 1.0F / (float) hh);
         envShader.setUniform1f("u_FrameOffset", PostTemporal.frameOffset());
         boolean vl = photon && HyperionConfig.enableVolumetricLight && TerrainRenderer.isShadowReadyThisFrame() && ShadowRenderer.hasDepthTex();
@@ -194,65 +197,27 @@ public final class PostProcessRenderer {
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
         bindTex(7, 0);
 
+        GpuTimers.mark(GpuTimers.ENV);
+
         // 2. Composite (ceu, nuvens, nevoa) em HDR linear
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, hdrFbo);
         GL11.glViewport(0, 0, curW, curH);
-        bindTex(0, sceneColorTex);
-        bindTex(1, worldDepth);
-        bindTex(2, envCloudTex);
-        bindTex(3, envAoTex);
-        bindTex(4, handDepth);
-        bindTex(9, PostWater.hasFrame() ? PostWater.dataTex() : 0);
-        bindTex(10, PostWater.hasFrame() ? PostWater.depthTex() : 0);
-        bindTex(11, sceneCovTex);
-        PhotonAtmosphere.bindTextures(5, -1, -1, 6);
-
-        compositeShader.bind();
-        compositeShader.setUniform1i("u_FbCovTex", 11);
-        compositeShader.setUniform1i("u_SceneTex", 0);
-        compositeShader.setUniform1i("u_DepthTex", 1);
-        compositeShader.setUniform1i("u_CloudTex", 2);
-        compositeShader.setUniform1i("u_AoTex", 3);
-        compositeShader.setUniform1i("u_HandDepth", 4);
-        compositeShader.setUniform1i("u_TransData", 9);
-        compositeShader.setUniform1i("u_TransDepth", 10);
-        compositeShader.setUniform1i("u_HasTrans", PostWater.hasFrame() ? 1 : 0);
-        compositeShader.setUniform1i("u_HasHand", hasHand ? 1 : 0);
-        PhotonAtmosphere.applyUniforms(compositeShader, 5, 6);
-        compositeShader.setUniformMatrix4("u_InvProj", INV_PROJ_BUF);
-        compositeShader.setUniformMatrix4("u_InvView", INV_MV_BUF);
-        compositeShader.setUniform3f("u_CamPos", (float) camX, (float) camY, (float) camZ);
-        compositeShader.setUniform1i("u_PhotonActive", photon ? 1 : 0);
-        compositeShader.setUniform1i("u_Debug", DebugView.mode());
-        compositeShader.setUniform1i("u_VlActive", vl ? 1 : 0);
-        compositeShader.setUniform1f("u_FarDist", PhotonAtmosphere.getFarDist());
-        compositeShader.setUniform2f("u_EnvTexel", 1.0F / (float) hw, 1.0F / (float) hh);
-        compositeShader.setUniform1f("u_FrameOffset", PostTemporal.frameOffset());
-        compositeShader.setUniform1i("u_SkyExtras", HyperionConfig.enableSkyExtras ? 1 : 0);
-        TerrainRenderer.applyPostFogUniforms(compositeShader);
-        compositeShader.setUniform1i("u_Dimension", world.provider != null ? world.provider.dimensionId : 0);
-        compositeShader.setUniformMatrix4("u_Proj", prBuf);
-        compositeShader.setUniformMatrix4("u_View", mvBuf);
-        compositeShader.setUniform3f("u_LightDir",
-                ShadowRenderer.getLightDirX(), ShadowRenderer.getLightDirY(), ShadowRenderer.getLightDirZ());
-        boolean shadowOk = TerrainRenderer.isShadowReadyThisFrame();
-        compositeShader.setUniform1i("u_ShadowValid", shadowOk ? 1 : 0);
-        compositeShader.setUniform1f("u_ShadowDist", ShadowRenderer.getShadowDistance());
-        if (shadowOk) compositeShader.setUniformMatrix4("u_ShadowMatrix", ShadowRenderer.getShadowMatrix());
-        prBuf.rewind(); mvBuf.rewind();
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
-        bindTex(11, 0);
-        GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        PhotonAtmosphere.unbindTextures(5, 6);
+        PostComposite.draw(compositeShader, world, photon, vl, hasHand,
+                sceneColorTex, worldDepth, envCloudTex, envAoTex, handDepth, sceneCovTex, hw, hh,
+                camX, camY, camZ, mvBuf, prBuf, INV_PROJ_BUF, INV_MV_BUF);
+        GpuTimers.mark(GpuTimers.COMPOSITE);
 
         // 3. TAA + exposicao automatica, 4. bloom
         // 2b. Translucidos (agua: refracao, SSR, absorcao) sobre os opacos compostos
         int hdrIn = PostWater.render(hdrTex, worldDepth, handDepth, hasHand, INV_PROJ_BUF, prBuf, INV_MV_BUF, mvBuf,
                 (float) camX, (float) camY, (float) camZ);
+        GpuTimers.mark(GpuTimers.WATER);
         PostTemporal.render(hdrIn, worldDepth, handDepth, hasHand, sceneColorTex, INV_PROJ_BUF, INV_MV_BUF, mvBuf, prBuf, camX, camY, camZ);
+        GpuTimers.mark(GpuTimers.TAA);
         int fxTex = PostEffects.render(PostTemporal.historyTex(), worldDepth, sceneColorTex, handDepth, hasHand,
                 INV_PROJ_BUF, INV_MV_BUF, curW, curH);
-        PostBloom.render(fxTex);
+        if (HyperionConfig.enableBloom) PostBloom.render(fxTex);
+        GpuTimers.mark(GpuTimers.EFFECTS);
 
         // 5. Bloom + exposicao + tonemap (LDR, luma no alpha) e 6. FXAA no FBO alvo (tela)
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, ldrFbo);
@@ -272,6 +237,7 @@ public final class PostProcessRenderer {
         fxaaShader.bind();
         fxaaShader.setUniform1i("u_Ldr", 0);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
+        GpuTimers.mark(GpuTimers.FINAL);
 
         GL20.glUseProgram(0);
         GL30.glBindVertexArray(0);

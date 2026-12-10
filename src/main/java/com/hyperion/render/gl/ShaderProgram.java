@@ -4,9 +4,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
@@ -18,21 +21,75 @@ public class ShaderProgram {
 
     private static final Logger LOG = Logger.getLogger("HyperionGL");
 
-    private final int programId;
+    /** Programas vivos, para recompilar quando as opcoes de shader (defines) mudam. */
+    private static final List<WeakReference<ShaderProgram>> LIVE = new ArrayList<WeakReference<ShaderProgram>>();
+
+    private final String vertPath;
+    private final String fragPath;
+    private int programId;
     private final Map<String, Integer> uniformCache = new HashMap<String, Integer>();
     private String lastName;
     private int lastLoc = -1;
     private boolean valid;
+    private boolean destroyed;
 
     public ShaderProgram(String vertResourcePath, String fragResourcePath) {
+        this.vertPath = vertResourcePath;
+        this.fragPath = fragResourcePath;
+        this.programId = build(vertResourcePath, fragResourcePath);
+        this.valid = programId != 0;
+        synchronized (LIVE) {
+            LIVE.add(new WeakReference<ShaderProgram>(this));
+        }
+    }
+
+    /**
+     * Recompila todos os programas vivos com os defines atuais ({@link ShaderDefines}). Precisa do contexto GL.
+     * Um programa que falhar mantem a versao anterior. Retorna quantos foram recompilados.
+     */
+    public static int reloadAll() {
+        List<ShaderProgram> progs = new ArrayList<ShaderProgram>();
+        synchronized (LIVE) {
+            for (int i = LIVE.size() - 1; i >= 0; i--) {
+                ShaderProgram p = LIVE.get(i).get();
+                if (p == null || p.destroyed) LIVE.remove(i);
+                else progs.add(p);
+            }
+        }
+        int n = 0;
+        for (int i = 0; i < progs.size(); i++) {
+            if (progs.get(i).reload()) n++;
+        }
+        GL20.glUseProgram(0);
+        LOG.info("[HyperionGL] Shaders recompilados: " + n + "/" + progs.size());
+        return n;
+    }
+
+    private boolean reload() {
+        int prog = build(vertPath, fragPath);
+        if (prog == 0) return false;
+        if (programId != 0) GL20.glDeleteProgram(programId);
+        programId = prog;
+        valid = true;
+        uniformCache.clear();
+        lastName = null;
+        lastLoc = -1;
+        return true;
+    }
+
+    /** Compila e linka; retorna 0 (e registra o erro) em caso de falha. */
+    private static int build(String vertResourcePath, String fragResourcePath) {
         int vertId = 0;
         int fragId = 0;
         int prog = 0;
-        boolean ok = false;
 
         try {
             String vertSrc = readResource(vertResourcePath);
             String fragSrc = readResource(fragResourcePath);
+
+            String defines = ShaderDefines.build();
+            vertSrc = injectDefines(vertSrc, defines);
+            fragSrc = injectDefines(fragSrc, defines);
 
             vertId = compileShader(GL20.GL_VERTEX_SHADER, vertSrc, vertResourcePath);
             fragId = compileShader(GL20.GL_FRAGMENT_SHADER, fragSrc, fragResourcePath);
@@ -47,7 +104,6 @@ public class ShaderProgram {
                 String info = GL20.glGetProgramInfoLog(prog, 4096);
                 throw new IllegalStateException("Erro ao linkar shader: " + info);
             }
-            ok = true;
         } catch (Throwable t) {
             LOG.log(Level.SEVERE, "[HyperionGL] Falha ao criar ShaderProgram", t);
             if (prog != 0) {
@@ -63,8 +119,17 @@ public class ShaderProgram {
             }
         }
 
-        this.programId = prog;
-        this.valid = ok;
+        return prog;
+    }
+
+    /** Insere os defines logo apos a linha #version (antes de qualquer #include ja expandido). */
+    private static String injectDefines(String src, String defines) {
+        if (defines.length() == 0) return src;
+        int v = src.indexOf("#version");
+        if (v < 0) return defines + src;
+        int eol = src.indexOf('\n', v);
+        if (eol < 0) return src + '\n' + defines;
+        return src.substring(0, eol + 1) + defines + src.substring(eol + 1);
     }
 
     public boolean isValid() {
@@ -142,6 +207,7 @@ public class ShaderProgram {
     }
 
     public void destroy() {
+        destroyed = true;
         if (programId != 0) {
             GL20.glDeleteProgram(programId);
             valid = false;
