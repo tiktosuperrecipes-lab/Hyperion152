@@ -19,7 +19,7 @@ import com.hyperion.render.lod.LodUpdates;
 
 public class HyperionModContainer extends DummyModContainer {
 
-    public static final String VERSION = "2.0.0";
+    public static final String VERSION = "2.0.1";
     public static final Logger LOG = Logger.getLogger("Hyperion152");
 
     public HyperionModContainer() {

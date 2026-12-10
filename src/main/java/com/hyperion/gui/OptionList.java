@@ -192,8 +192,8 @@ final class OptionList extends Gui {
         lines.add("§e" + hovered.label);
         String[] tips = hovered.tooltip();
         for (int i = 0; i < tips.length; i++) addWrapped(fr, lines, "§7" + tips[i]);
-        if (hovered.needsRestart()) addWrapped(fr, lines, "§6Requer reiniciar o jogo para ter efeito completo.");
-        if (!hovered.isActive()) addWrapped(fr, lines, "§cIndisponível: depende de uma opção que está desligada.");
+        if (hovered.needsRestart()) addWrapped(fr, lines, Lang.t("§6Requer reiniciar o jogo para ter efeito completo.", "§6Requires restarting the game to take full effect."));
+        if (!hovered.isActive()) addWrapped(fr, lines, Lang.t("§cIndisponível: depende de uma opção que está desligada.", "§cUnavailable: depends on an option that is turned off."));
 
         int w = 0;
         for (int i = 0; i < lines.size(); i++) w = Math.max(w, fr.getStringWidth(lines.get(i)));

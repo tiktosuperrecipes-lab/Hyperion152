@@ -1,9 +1,11 @@
 package com.hyperion.gui.option;
 
+import com.hyperion.gui.Lang;
+
 /** Opcao de valores discretos 0..n-1: clique esquerdo avanca, direito volta. */
 public class CycleOption extends Option {
 
-    private static final String[] ON_OFF = { "§cDesligado", "§aLigado" };
+    private static String[] onOff() { return new String[] { Lang.t("§cDesligado", "§cOFF"), Lang.t("§aLigado", "§aON") }; }
 
     private final String[] names;
 
@@ -13,7 +15,7 @@ public class CycleOption extends Option {
     }
 
     public static CycleOption toggle(String label, IntValue value, String... tooltip) {
-        return new CycleOption(label, value, ON_OFF, tooltip);
+        return new CycleOption(label, value, onOff(), tooltip);
     }
 
     @Override

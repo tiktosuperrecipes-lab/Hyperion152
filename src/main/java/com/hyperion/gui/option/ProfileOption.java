@@ -1,5 +1,7 @@
 package com.hyperion.gui.option;
 
+import com.hyperion.gui.Lang;
+
 /**
  * Perfil de qualidade: ao clicar, preenche os valores pendentes das opcoes-membro com o proximo preset.
  * Nao guarda nada proprio: o perfil exibido e derivado dos valores pendentes ("Personalizado" se nenhum bate).
@@ -30,7 +32,7 @@ public class ProfileOption extends Option {
     @Override
     protected String formatValue(int v) {
         int c = current();
-        return c < 0 ? "§ePersonalizado" : names[c];
+        return c < 0 ? Lang.t("§ePersonalizado", "§eCustom") : names[c];
     }
 
     @Override

@@ -1,5 +1,119 @@
 # Hyperion152
 
+*[English](#english) | [Português](#português)*
+
+## English
+
+Performance and visual mod for Minecraft 1.5.2 (Forge 7.8.1.738). Rewrites the CPU, chunk and rendering pipeline on OpenGL 4.3+, adds Photon-style shaders, cascaded colored lighting, a new Sodium-style settings menu and a Distant Horizons-style long-distance LOD system with background procedural generation.
+
+### Features
+
+- **Modern chunk rendering:** subchunks grouped into regions, GPU buffers managed via VAO and Multi-Draw Indirect (MDI), drastically reducing draw calls per frame.
+- **Asynchronous chunk rendering:** mesh building runs on a background thread pool, and the main thread only uploads the compiled result to the GPU.
+- **Asynchronous chunk loading:** disk reads and writes on separate threads, with chunks preloaded ahead of the player.
+- **Advanced culling:** cave culling, per-region frustum culling, conservative LOD occlusion and entity/particle culling.
+- **Dynamic colored block light:** dual-resolution cascaded 3D volume with configurable range (8 to 64 blocks) and time-sliced scanning.
+- **Built-in Photon shaders:** approximate global illumination (GTAO), volumetric clouds, physical atmosphere, fog, bloom, TAA, auto exposure, water reflections/refraction (SSR) and soft-penumbra shadows.
+- **Entity shadows:** mobs and entities cast real directional shadows on the ground, with shadow bias correction for large models and automatic removal of the vanilla circular shadow when shaders are active.
+- **LODs with distant generation:** horizons up to 128+ chunks generated in the background (*Surface* and *Features* modes) with real-time syncing of player changes and a lightweight disk cache (`.hlod`).
+- **Sodium-style settings menu:** fully rewritten video screen with 5 tabs, scrolling, detailed descriptions and Photon parameter control via `#define` injection.
+- **Zoom:** hold `Z` (configurable in Controls), adjustable with the mouse wheel.
+
+#### Asynchronous chunk rendering
+
+When a subchunk changes (block placed, broken or lighting updated), the pipeline works like this:
+
+1. The main thread copies a snapshot of the subchunk and its neighbors. The copy is made once, and buffers are recycled through a pool.
+2. The snapshot is queued and processed by a meshing thread pool (`render.meshingThreads`, default 2).
+3. Each result gets a version number. If the subchunk changed again while the mesh was being built, the old version is discarded, so an outdated mesh never shows up.
+4. The main thread collects finished meshes and uploads them to the GPU in batches grouped by region, with time and upload limits to avoid frametime spikes. Only it makes OpenGL calls, so there is no concurrent context access.
+
+As a result, mesh building does not stall the frame, and the workload is spread across CPU cores. For chunk reads and writes, the I/O pool (`chunk.ioThreads`, default 2) does the same on disk, without blocking the game.
+
+#### Distant generation and LOD syncing
+
+The distant terrain system renders the horizon far beyond the normal view distance without overloading memory or corrupting saves:
+
+- **Thread isolation:** distant generation uses separate generator instances and an isolation patch on Minecraft's `IntCache`, guaranteeing zero biome corruption in the real world.
+- **Generation modes:**
+  - **Surface:** computes terrain, biomes and water in memory extremely fast (~10 s for 128 chunks), without writing `.mca` files.
+  - **Features:** places approximate trees and vegetation for each biome in temporary memory, with configurable range (default 48 chunks) and *Surface* mode filling the horizon beyond that.
+- **Real-time syncing:** when the player approaches and the real chunk loads, real data permanently replaces the *Features* approximation. Builds, block breaks and terrain changes are detected and update the LOD mesh automatically when the chunk unloads or after short editing pauses.
+- **LOD occlusion culling:** LOD sectors fully hidden behind mountains or solid real-terrain builds are no longer drawn by the GPU (*"Hide occluded terrain"* option), respecting transparency such as glass, water and foliage. Mesh uploads are limited to 1 MB per frame.
+
+#### Cascaded colored light (Block Light Volume)
+
+Light propagation from emissive blocks (torches, redstone, lava and modded blocks) was optimized to avoid stutters during fast movement:
+
+- **Frame-split scanning:** block scanning runs in time slices (max ~1 ms per frame).
+- **Dual-resolution volume:** up to 32 blocks from the camera, light is computed on a fine per-block grid (1×1). Beyond that, a secondary volume with 2-block cells cuts memory usage from ~100 MB to just ~22 MB at max range (64 blocks), with a smooth transition in the shader.
+
+#### Video menu and native options
+
+The vanilla video settings menu was replaced by a modern interface with 5 tabs (*General*, *Performance*, *Distant terrain*, *Shaders* and *Advanced*):
+
+- **Safety lock:** incompatible legacy 1.5.2 options (*Advanced OpenGL* and *3D Anaglyph*) are locked off and hidden, even against manual edits to `options.txt`.
+- **Photon settings:** control of quality profiles, shadow parameters, lighting, volumetric clouds, water turbidity/waves and post-processing, recompiling only when clicking Apply or Done.
+- **F3 diagnostics:** GPU time metrics per render pass and monitoring of CPU times, worst frame, server tick and GC pauses (no impact when F3 is closed).
+
+#### Incompatibilities
+
+**Not compatible with OptiFine or FPS Plus.** Both replace the same terrain and chunk rendering pipeline that Hyperion rewrites. Using more than one together causes bytecode patch conflicts, loading failures or incorrect rendering. Remove those mods from the `mods` folder before using Hyperion.
+
+### Requirements
+
+- Minecraft 1.5.2 with Forge 7.8.1.738.
+- GPU with OpenGL 3.3 or higher (OpenGL 4.3+ recommended for full VAO+MDI).
+- Java 8 or higher.
+
+#### Recommended JVM arguments
+
+To reduce garbage collector (GC) stutters when loading chunks quickly with shaders and LODs enabled, allocate 3 GB to 4 GB of RAM and use the G1GC collector:
+
+```bash
+-Xms3G -Xmx4G -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=45 -XX:G1ReservePercent=15
+```
+
+### Installation
+
+1. Download `hyperion152-<version>-mc1.5.2.jar` from the releases page.
+2. Put the file in your instance's `coremods` folder.
+3. Launch the game.
+
+### Commands
+
+- `/hyperion stats`: performance, generation and LOD/chunk telemetry statistics.
+- `/hyperion toggle <cpu|fastmath|ai|chunk|gl|lod>`: turns a module on or off at runtime.
+- `/hyperion debug`: detailed pipeline debug information.
+
+### Building
+
+```bash
+./gradlew build
+```
+
+The compiled jar is output to `build/libs/`.
+
+### Structure
+
+- `src/main/java/com/hyperion/asm/`: bytecode patches (ASM) on Minecraft classes.
+- `src/main/java/com/hyperion/render/`: modern terrain renderer, G-buffers, LOD pipeline, occlusion and GL.
+- `src/main/java/com/hyperion/gui/`: video menu interface and settings components.
+- `src/main/java/com/hyperion/core/`: initialization, commands, zoom and CPU/GPU telemetry.
+- `src/main/resources/hyperion/shaders/`: GLSL shaders (terrain, water, composite, post-processing and LOD passes).
+
+### License
+
+Hyperion152 code is licensed under MIT. See [LICENSE](LICENSE).
+
+#### Credits: Photon Shaders
+
+The shaders and data in `src/main/resources/hyperion/photon/` and the `ph_*.glsl` files are ported from [Photon Shaders](https://github.com/sixthsurge/photon), by Benjamin Stott ("SixthSurge") and contributors. These parts follow the [Photon Shaders License](src/main/resources/hyperion/photon/LICENSE.txt), not MIT. In short: they may not be redistributed on platforms that pay the creator (such as Modrinth and CurseForge) nor sold without the author's written permission.
+
+---
+
+## Português
+
 Mod de desempenho e visual para Minecraft 1.5.2 (Forge 7.8.1.738). Reescreve o pipeline de CPU, chunks e renderização em OpenGL 4.3+, adiciona shaders no estilo Photon, iluminação colorida em cascata, novo menu de configurações estilo Sodium e sistema de LODs de longa distância no estilo Distant Horizons com geração procedural em segundo plano.
 
 ## Recursos

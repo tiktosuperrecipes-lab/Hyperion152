@@ -68,11 +68,11 @@ public class GuiHyperionVideo extends GuiScreen {
         int bw = Math.min(100, (this.width - 16) / 3);
         int x = this.width / 2 - (bw * 3 + 8) / 2;
         int y = this.height - 26;
-        btnUndo = new GuiButton(ID_UNDO, x, y, bw, 20, "Desfazer");
-        btnApply = new GuiButton(ID_APPLY, x + bw + 4, y, bw, 20, "Aplicar");
+        btnUndo = new GuiButton(ID_UNDO, x, y, bw, 20, Lang.t("Desfazer", "Undo"));
+        btnApply = new GuiButton(ID_APPLY, x + bw + 4, y, bw, 20, Lang.t("Aplicar", "Apply"));
         this.buttonList.add(btnUndo);
         this.buttonList.add(btnApply);
-        this.buttonList.add(new GuiButton(ID_DONE, x + (bw + 4) * 2, y, bw, 20, "Concluído"));
+        this.buttonList.add(new GuiButton(ID_DONE, x + (bw + 4) * 2, y, bw, 20, Lang.t("Concluído", "Done")));
 
         // Com espaco sobrando a lista vai para a esquerda e a descricao fica fixa a direita (como no Sodium).
         int listW = Math.min(LIST_W, this.width - 24);
@@ -117,7 +117,7 @@ public class GuiHyperionVideo extends GuiScreen {
         // Recompila os shaders so aqui (Aplicar/Concluido), e so se algum #define mudou.
         if (!definesBefore.equals(ShaderDefines.build())) ShaderProgram.reloadAll();
         for (int i = 0; i < options.size(); i++) options.get(i).revert();
-        status = restart ? "§6Algumas alterações só terão efeito depois de reiniciar o jogo." : "§aAlterações aplicadas.";
+        status = restart ? Lang.t("§6Algumas alterações só terão efeito depois de reiniciar o jogo.", "§6Some changes will only take effect after restarting the game.") : Lang.t("§aAlterações aplicadas.", "§aChanges applied.");
 
         // Escala da interface ou tela cheia mudam a resolucao da GUI.
         ScaledResolution sr = new ScaledResolution(this.mc.gameSettings, this.mc.displayWidth, this.mc.displayHeight);
@@ -202,14 +202,14 @@ public class GuiHyperionVideo extends GuiScreen {
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         this.drawDefaultBackground();
-        this.drawCenteredString(this.fontRenderer, "Configurações de Vídeo", this.width / 2, 7, 0xFFFFFF);
+        this.drawCenteredString(this.fontRenderer, Lang.t("Configurações de Vídeo", "Video Settings"), this.width / 2, 7, 0xFFFFFF);
         drawTabs(mouseX, mouseY);
 
         int dirty = 0;
         for (int i = 0; i < options.size(); i++) if (options.get(i).isDirty()) dirty++;
         btnUndo.enabled = dirty > 0;
         btnApply.enabled = dirty > 0;
-        btnApply.displayString = dirty > 0 ? "Aplicar (" + dirty + ")" : "Aplicar";
+        btnApply.displayString = dirty > 0 ? Lang.t("Aplicar (", "Apply (") + dirty + ")" : Lang.t("Aplicar", "Apply");
 
         list.draw(this.fontRenderer, mouseX, mouseY);
         if (status != null) this.drawCenteredString(this.fontRenderer, status, this.width / 2, this.height - 37, 0xFFFFFF);
