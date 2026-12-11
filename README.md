@@ -76,23 +76,28 @@ The vanilla video settings menu was replaced by a modern interface with 5 tabs (
 
 - Minecraft 1.5.2 with **Forge 7.8.1.738**.
 - GPU with OpenGL 3.3 or higher (OpenGL 4.3+ recommended for full VAO+MDI).
-- **Java 8 or higher** (if using an older launcher, make sure your instance is not running on Java 6/7).
+- **Java 8** (recommended for Forge 1.5.2 and the JVM flags below; make sure your instance is not running on Java 6/7).
 
-#### Recommended JVM arguments
+#### Recommended memory and JVM arguments
 
-To reduce garbage collector (GC) stutters when loading chunks quickly with shaders and LODs enabled, allocate 3 GB to 4 GB of RAM and use the G1GC collector:
+To reduce garbage collector (GC) stutters when loading chunks quickly with shaders and LODs enabled, set your launcher memory allocation as shown below and add these JVM arguments:
+
+- **Minimum Memory Usage (`-Xms`):** `2048 MiB`
+- **Maximum Memory Usage (`-Xmx`):** `4096 MiB`
+- **JVM arguments:**
 
 ```bash
--Xms3G -Xmx4G -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=45 -XX:G1ReservePercent=15
+-Djava.security.properties=java.security -Djava.util.Arrays.useLegacyMergeSort=true -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=25 -XX:G1HeapRegionSize=32M -XX:+AggressiveOpts -XX:+OptimizeStringConcat
 ```
 
 ### Installation
 
-1. Set up a Minecraft 1.5.2 instance with **Forge 7.8.1.738** and **Java 8+** (recommended: Prism Launcher / MultiMC).
-2. Remove **OptiFine** or **FPS Plus** if installed.
-3. Download `hyperion152-<version>-mc1.5.2.jar` from the [Releases](../../releases) page.
-4. Put the file in your instance's **`coremods`** folder (not `mods`).
-5. Launch the game — shaders and LODs work out of the box!
+1. Set up a Minecraft 1.5.2 instance with **Forge 7.8.1.738** and **Java 8** (recommended: Prism Launcher / MultiMC).
+2. Set memory to **2048 MiB (min) / 4096 MiB (max)** and paste the recommended JVM arguments.
+3. Remove **OptiFine** or **FPS Plus** if installed.
+4. Download `hyperion152-<version>-mc1.5.2.jar` from the [Releases](../../releases) page.
+5. Put the file in your instance's **`coremods`** folder (not `mods`).
+6. Launch the game — shaders and LODs work out of the box!
 
 ### Commands
 
@@ -200,23 +205,28 @@ O menu de opções de vídeo vanilla foi substituído por uma interface moderna 
 
 - Minecraft 1.5.2 com **Forge 7.8.1.738**.
 - GPU com suporte a OpenGL 3.3 ou superior (OpenGL 4.3+ recomendado para VAO+MDI completo).
-- **Java 8 ou superior** (se usar um launcher antigo, garanta que a instância não esteja rodando no Java 6/7).
+- **Java 8** (recomendado para Forge 1.5.2 e para as flags de JVM abaixo; garanta que a instância não esteja rodando no Java 6/7).
 
-#### Argumentos de JVM recomendados
+#### Memória e argumentos de JVM recomendados
 
-Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapidamente com shaders e LODs ativos, recomenda-se alocar entre 3 GB e 4 GB de RAM e utilizar o coletor G1GC:
+Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapidamente com shaders e LODs ativos, configure a alocação de memória no launcher conforme abaixo e adicione estes argumentos de JVM:
+
+- **Memória mínima (`-Xms`):** `2048 MiB`
+- **Memória máxima (`-Xmx`):** `4096 MiB`
+- **Argumentos de JVM:**
 
 ```bash
--Xms3G -Xmx4G -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=45 -XX:G1ReservePercent=15
+-Djava.security.properties=java.security -Djava.util.Arrays.useLegacyMergeSort=true -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=25 -XX:G1HeapRegionSize=32M -XX:+AggressiveOpts -XX:+OptimizeStringConcat
 ```
 
 ### Instalação
 
-1. Crie uma instância do Minecraft 1.5.2 com **Forge 7.8.1.738** e **Java 8+** (recomendado: Prism Launcher / MultiMC).
-2. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
-3. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de [Releases](../../releases).
-4. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
-5. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
+1. Crie uma instância do Minecraft 1.5.2 com **Forge 7.8.1.738** e **Java 8** (recomendado: Prism Launcher / MultiMC).
+2. Configure a memória para **2048 MiB (mínimo) / 4096 MiB (máximo)** e cole os argumentos de JVM recomendados.
+3. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
+4. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de [Releases](../../releases).
+5. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
+6. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
 
 ### Comandos
 
