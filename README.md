@@ -4,19 +4,31 @@
 
 ## English
 
-Performance and visual mod for Minecraft 1.5.2 (Forge 7.8.1.738). Rewrites the CPU, chunk and rendering pipeline on OpenGL 4.3+, adds Photon-style shaders, cascaded colored lighting, a new Sodium-style settings menu and a Distant Horizons-style long-distance LOD system with background procedural generation.
+A modern OpenGL 4.3+ rendering engine and visual overhaul for **Minecraft 1.5.2** (Forge 7.8.1.738) — **written from scratch** with asynchronous chunk meshing, cascaded colored lighting, 128+ chunk procedural LODs, a redesigned settings menu, and natively integrated Photon shaders.
+
+> **100% Built From Scratch:** Hyperion152 is **not** a backport or fork of Sodium, Iris, or Distant Horizons. The renderer, chunk/LOD pipeline, lighting engine, occlusion system, and GUI were all written from the ground up specifically for 1.5.2. Only the GLSL shader passes and assets from [Photon Shaders](#credits-photon-shaders) were ported and adapted to run natively on Hyperion's custom G-buffer pipeline — **no Iris, OptiFine, or external shaderpack folder required.**
+
+| Vanilla 1.5.2 (548 FPS avg) | Hyperion152 — Performance (1158 FPS avg) |
+| :---: | :---: |
+| ![Vanilla 1.5.2](docs/vanilla.jpg) | ![Hyperion152 Performance](docs/hyperion-perf.jpg) |
+
+<p align="center">
+  <img src="docs/hyperion-shaders.jpg" width="900" alt="Hyperion152 with Photon Shaders and LODs">
+  <br>
+  <em>Hyperion152 with native Photon shaders, volumetric clouds, and distant LODs (~175–234 FPS on R5 5500 + RX 6700 XT)</em>
+</p>
 
 ### Features
 
-- **Modern chunk rendering:** subchunks grouped into regions, GPU buffers managed via VAO and Multi-Draw Indirect (MDI), drastically reducing draw calls per frame.
+- **Custom modern chunk renderer:** subchunks grouped into regions, GPU buffers managed via VAO and Multi-Draw Indirect (MDI), drastically reducing draw calls per frame.
 - **Asynchronous chunk rendering:** mesh building runs on a background thread pool, and the main thread only uploads the compiled result to the GPU.
 - **Asynchronous chunk loading:** disk reads and writes on separate threads, with chunks preloaded ahead of the player.
-- **Advanced culling:** cave culling, per-region frustum culling, conservative LOD occlusion and entity/particle culling.
+- **Advanced culling:** cave culling, per-region frustum culling, conservative LOD occlusion, and entity/particle culling.
 - **Dynamic colored block light:** dual-resolution cascaded 3D volume with configurable range (8 to 64 blocks) and time-sliced scanning.
-- **Built-in Photon shaders:** approximate global illumination (GTAO), volumetric clouds, physical atmosphere, fog, bloom, TAA, auto exposure, water reflections/refraction (SSR) and soft-penumbra shadows.
+- **Natively integrated Photon shaders:** ported directly into Hyperion's custom pipeline (plug-and-play) — approximate global illumination (GTAO), volumetric clouds, physical atmosphere, fog, bloom, TAA, auto exposure, water reflections/refraction (SSR), and soft-penumbra shadows.
 - **Entity shadows:** mobs and entities cast real directional shadows on the ground, with shadow bias correction for large models and automatic removal of the vanilla circular shadow when shaders are active.
-- **LODs with distant generation:** horizons up to 128+ chunks generated in the background (*Surface* and *Features* modes) with real-time syncing of player changes and a lightweight disk cache (`.hlod`).
-- **Sodium-style settings menu:** fully rewritten video screen with 5 tabs, scrolling, detailed descriptions and Photon parameter control via `#define` injection.
+- **128+ chunk LODs with background generation:** long-distance horizon rendering (*Surface* and *Features* modes) with real-time syncing of player changes and a lightweight disk cache (`.hlod`).
+- **Modern settings menu:** fully rewritten video screen (inspired by modern performance mods) with 5 tabs, scrolling, detailed descriptions, and live Photon parameter control via `#define` injection.
 - **Zoom:** hold `Z` (configurable in Controls), adjustable with the mouse wheel.
 
 #### Asynchronous chunk rendering
@@ -58,13 +70,13 @@ The vanilla video settings menu was replaced by a modern interface with 5 tabs (
 
 #### Incompatibilities
 
-**Not compatible with OptiFine or FPS Plus.** Both replace the same terrain and chunk rendering pipeline that Hyperion rewrites. Using more than one together causes bytecode patch conflicts, loading failures or incorrect rendering. Remove those mods from the `mods` folder before using Hyperion.
+**Not compatible with OptiFine or FPS Plus.** Both replace the same terrain and chunk rendering pipeline that Hyperion rewrites. Using more than one together causes bytecode patch conflicts, loading failures or incorrect rendering. Remove those mods from your instance before using Hyperion.
 
 ### Requirements
 
-- Minecraft 1.5.2 with Forge 7.8.1.738.
+- Minecraft 1.5.2 with **Forge 7.8.1.738**.
 - GPU with OpenGL 3.3 or higher (OpenGL 4.3+ recommended for full VAO+MDI).
-- Java 8 or higher.
+- **Java 8 or higher** (if using an older launcher, make sure your instance is not running on Java 6/7).
 
 #### Recommended JVM arguments
 
@@ -76,9 +88,11 @@ To reduce garbage collector (GC) stutters when loading chunks quickly with shade
 
 ### Installation
 
-1. Download `hyperion152-<version>-mc1.5.2.jar` from the releases page.
-2. Put the file in your instance's `coremods` folder.
-3. Launch the game.
+1. Set up a Minecraft 1.5.2 instance with **Forge 7.8.1.738** and **Java 8+** (recommended: Prism Launcher / MultiMC).
+2. Remove **OptiFine** or **FPS Plus** if installed.
+3. Download `hyperion152-<version>-mc1.5.2.jar` from the [Releases](../../releases) page.
+4. Put the file in your instance's **`coremods`** folder (not `mods`).
+5. Launch the game — shaders and LODs work out of the box!
 
 ### Commands
 
@@ -97,7 +111,7 @@ The compiled jar is output to `build/libs/`.
 ### Structure
 
 - `src/main/java/com/hyperion/asm/`: bytecode patches (ASM) on Minecraft classes.
-- `src/main/java/com/hyperion/render/`: modern terrain renderer, G-buffers, LOD pipeline, occlusion and GL.
+- `src/main/java/com/hyperion/render/`: custom terrain renderer, G-buffers, LOD pipeline, occlusion and GL.
 - `src/main/java/com/hyperion/gui/`: video menu interface and settings components.
 - `src/main/java/com/hyperion/core/`: initialization, commands, zoom and CPU/GPU telemetry.
 - `src/main/resources/hyperion/shaders/`: GLSL shaders (terrain, water, composite, post-processing and LOD passes).
@@ -114,24 +128,34 @@ The shaders and data in `src/main/resources/hyperion/photon/` and the `ph_*.glsl
 
 ## Português
 
-Mod de desempenho e visual para Minecraft 1.5.2 (Forge 7.8.1.738). Reescreve o pipeline de CPU, chunks e renderização em OpenGL 4.3+, adiciona shaders no estilo Photon, iluminação colorida em cascata, novo menu de configurações estilo Sodium e sistema de LODs de longa distância no estilo Distant Horizons com geração procedural em segundo plano.
+Engine gráfica moderna em OpenGL 4.3+ e reformulação visual para **Minecraft 1.5.2** (Forge 7.8.1.738) — **escrita do zero** com malhas assíncronas, luz colorida em cascata, LODs procedurais de 128+ chunks, novo menu de configurações e shaders Photon integrados nativamente.
 
-## Recursos
+> **100% Feito do Zero:** O Hyperion152 **não** é um backport nem um fork de Sodium, Iris ou Distant Horizons. Todo o renderizador, pipeline de chunks/LODs, sistema de iluminação, oclusão e interface foram escritos do zero especificamente para a 1.5.2. Apenas os passes GLSL e assets do [Photon Shaders](#créditos-photon-shaders) foram portados e adaptados para rodar nativamente na pipeline de G-buffers própria do Hyperion — **sem precisar de Iris, OptiFine nem pasta de shaderpacks.**
 
-- **Renderização moderna de chunks:** agrupamento de subchunks em regiões, buffers de GPU gerenciados via VAO e Multi-Draw Indirect (MDI), reduzindo drasticamente as chamadas de desenho (*draw calls*) por frame.
+| Vanilla 1.5.2 (548 FPS média) | Hyperion152 — Desempenho (1158 FPS média) |
+| :---: | :---: |
+| ![Vanilla 1.5.2](docs/vanilla.jpg) | ![Hyperion152 Desempenho](docs/hyperion-perf.jpg) |
+
+<p align="center">
+  <img src="docs/hyperion-shaders.jpg" width="900" alt="Hyperion152 com Shaders Photon e LODs">
+  <br>
+  <em>Hyperion152 com shaders Photon nativos, nuvens volumétricas e LODs distantes (~175–234 FPS em R5 5500 + RX 6700 XT)</em>
+</p>
+
+### Recursos
+
+- **Renderizador moderno próprio:** agrupamento de subchunks em regiões, buffers de GPU gerenciados via VAO e Multi-Draw Indirect (MDI), reduzindo drasticamente as chamadas de desenho (*draw calls*) por frame.
 - **Renderização assíncrona de chunks:** a geração das malhas roda em um pool de threads de fundo, e a thread principal apenas envia o resultado compilado para a GPU.
 - **Carregamento assíncrono de chunks:** leitura e gravação em disco em threads separadas, com pré-carregamento de chunks à frente do jogador.
 - **Culling avançado:** culling de cavernas, frustum por região, oclusão conservadora de LODs e culling de entidades e partículas.
 - **Luz de blocos dinâmica e colorida:** volume 3D em cascata de dupla resolução com alcance configurável (8 a 64 blocos) e varredura fatiada no tempo (*time-sliced*).
-- **Shaders Photon embutidos:** iluminação global aproximada (GTAO), nuvens volumétricas, atmosfera física, névoa, bloom, TAA, exposição automática, reflexos/refração de água (SSR) e sombras com penumbra suave.
+- **Shaders Photon integrados nativamente:** portados direto para a pipeline do Hyperion (*plug-and-play*) — iluminação global aproximada (GTAO), nuvens volumétricas, atmosfera física, névoa, bloom, TAA, exposição automática, reflexos/refração de água (SSR) e sombras com penumbra suave.
 - **Sombras em entidades:** mobs e entidades projetam sombras direcionais reais no chão, com correção de *shadow bias* para modelos grandes e remoção automática da sombra circular vanilla quando os shaders estão ativos.
-- **LODs com geração distante:** horizontes até 128+ chunks em segundo plano (modos *Surface* e *Features*) com sincronização em tempo real das alterações do jogador e cache leve em disco (`.hlod`).
-- **Menu de configurações estilo Sodium:** tela de vídeo totalmente reescrita com 5 abas, rolagem, descrições detalhadas e controle de parâmetros do Photon via injeção de `#define`.
+- **LODs de 128+ chunks com geração distante:** renderização de horizontes em segundo plano (modos *Surface* e *Features*) com sincronização em tempo real das alterações do jogador e cache leve em disco (`.hlod`).
+- **Menu de configurações moderno:** tela de vídeo totalmente reescrita (inspirada em interfaces de mods modernos de desempenho) com 5 abas, rolagem, descrições detalhadas e controle de parâmetros do Photon via injeção de `#define`.
 - **Zoom:** segurando `Z` (configurável em Controles), ajustável pelo scroll do mouse.
 
----
-
-### Renderização assíncrona de chunks
+#### Renderização assíncrona de chunks
 
 Quando um subchunk muda (bloco colocado, quebrado ou iluminação atualizada), o pipeline funciona assim:
 
@@ -142,9 +166,7 @@ Quando um subchunk muda (bloco colocado, quebrado ou iluminação atualizada), o
 
 O resultado é que a construção das malhas não trava o frame, e a carga de trabalho fica distribuída entre os núcleos da CPU. Na leitura e gravação de chunks, o pool de E/S (`chunk.ioThreads`, padrão 2) faz o mesmo trabalho em disco, sem bloquear o jogo.
 
----
-
-### Geração distante e sincronização de LODs
+#### Geração distante e sincronização de LODs
 
 O sistema de terreno distante renderiza o horizonte muito além da distância de visão normal sem sobrecarregar a memória nem corromper saves:
 
@@ -155,18 +177,14 @@ O sistema de terreno distante renderiza o horizonte muito além da distância de
 - **Sincronização em tempo real:** quando o jogador se aproxima e o chunk real carrega, os dados reais substituem permanentemente a aproximação do *Features*. Construções, quebras de bloco e alterações no terreno são detectadas e atualizam a malha do LOD automaticamente ao descarregar o chunk ou após breves pausas de edição.
 - **Oclusão de LODs (*Occlusion Culling*):** setores do LOD completamente escondidos atrás de montanhas ou construções sólidas do terreno real deixam de ser desenhados pela GPU (opção *"Ocultar terreno tapado"*), respeitando transparências como vidros, água e folhagens. O envio de malhas é limitado a 1 MB por frame.
 
----
-
-### Luz colorida em cascata (Block Light Volume)
+#### Luz colorida em cascata (Block Light Volume)
 
 A propagação da luz de blocos emissores (tochas, redstone, lava e blocos de mods) foi otimizada para evitar engasgos em movimentação rápida:
 
 - **Leitura dividida entre frames:** a varredura de blocos roda em fatias de tempo (máximo ~1 ms por quadro).
 - **Volume em dupla resolução:** até 32 blocos da câmera, a luz é calculada em grade fina bloco a bloco (1×1). Além dessa distância, um volume secundário com células de 2 blocos reduz o consumo de memória de ~100 MB para apenas ~22 MB no alcance máximo (64 blocos), com transição suave no shader.
 
----
-
-### Menu de vídeo e opções nativas
+#### Menu de vídeo e opções nativas
 
 O menu de opções de vídeo vanilla foi substituído por uma interface moderna com 5 abas (*Geral*, *Desempenho*, *Terreno distante*, *Shaders* e *Avançado*):
 
@@ -174,19 +192,17 @@ O menu de opções de vídeo vanilla foi substituído por uma interface moderna 
 - **Configurações do Photon:** controle de perfis de qualidade, parâmetros de sombras, iluminação, nuvens volumétricas, turbidez/ondas da água e pós-processamento, com recompilação acionada apenas ao clicar em Aplicar ou Concluído.
 - **Diagnóstico no F3:** exibição de métricas de tempo da GPU por passe de renderização e monitoramento de tempos de CPU, pior quadro, server tick e pausas de GC (sem impacto quando o F3 está fechado).
 
----
+#### Incompatibilidades
 
-### Incompatibilidades
+**Não é compatível com OptiFine nem com FPS Plus.** Ambos substituem o mesmo pipeline de renderização de terreno e de chunks que o Hyperion reescreve. Usar mais de um deles junto causa conflitos de patches no bytecode, falhas no carregamento ou renderização incorreta. Remova esses mods da sua instância antes de usar o Hyperion.
 
-**Não é compatível com OptiFine nem com FPS Plus.** Ambos substituem o mesmo pipeline de renderização de terreno e de chunks que o Hyperion reescreve. Usar mais de um deles junto causa conflitos de patches no bytecode, falhas no carregamento ou renderização incorreta. Remova esses mods da pasta `mods` antes de usar o Hyperion.
+### Requisitos
 
-## Requisitos
-
-- Minecraft 1.5.2 com Forge 7.8.1.738.
+- Minecraft 1.5.2 com **Forge 7.8.1.738**.
 - GPU com suporte a OpenGL 3.3 ou superior (OpenGL 4.3+ recomendado para VAO+MDI completo).
-- Java 8 ou superior.
+- **Java 8 ou superior** (se usar um launcher antigo, garanta que a instância não esteja rodando no Java 6/7).
 
-### Argumentos de JVM recomendados
+#### Argumentos de JVM recomendados
 
 Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapidamente com shaders e LODs ativos, recomenda-se alocar entre 3 GB e 4 GB de RAM e utilizar o coletor G1GC:
 
@@ -194,19 +210,21 @@ Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapi
 -Xms3G -Xmx4G -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=45 -XX:G1ReservePercent=15
 ```
 
-## Instalação
+### Instalação
 
-1. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de releases.
-2. Coloque o arquivo na pasta `coremods` da sua instância.
-3. Inicie o jogo.
+1. Crie uma instância do Minecraft 1.5.2 com **Forge 7.8.1.738** e **Java 8+** (recomendado: Prism Launcher / MultiMC).
+2. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
+3. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de [Releases](../../releases).
+4. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
+5. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
 
-## Comandos
+### Comandos
 
 - `/hyperion stats`: estatísticas de desempenho, geração e telemetria de LODs/chunks.
 - `/hyperion toggle <cpu|fastmath|ai|chunk|gl|lod>`: liga ou desliga um módulo em tempo de execução.
 - `/hyperion debug`: informações detalhadas de depuração da pipeline.
 
-## Compilação
+### Compilação
 
 ```bash
 ./gradlew build
@@ -214,18 +232,18 @@ Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapi
 
 O jar compilado é gerado em `build/libs/`.
 
-## Estrutura
+### Estrutura
 
 - `src/main/java/com/hyperion/asm/`: patches de bytecode (ASM) sobre as classes do Minecraft.
-- `src/main/java/com/hyperion/render/`: renderizador moderno de terreno, G-buffers, pipeline de LODs, oclusão e GL.
+- `src/main/java/com/hyperion/render/`: renderizador de terreno próprio, G-buffers, pipeline de LODs, oclusão e GL.
 - `src/main/java/com/hyperion/gui/`: interface do menu de vídeo e componentes de configuração.
 - `src/main/java/com/hyperion/core/`: inicialização, comandos, zoom e telemetria de CPU/GPU.
 - `src/main/resources/hyperion/shaders/`: shaders GLSL (passes de terreno, água, composite, pós-processamento e LODs).
 
-## Licença
+### Licença
 
 O código do Hyperion152 é licenciado sob MIT. Veja [LICENSE](LICENSE).
 
-### Créditos: Photon Shaders
+#### Créditos: Photon Shaders
 
 Os shaders e os dados em `src/main/resources/hyperion/photon/` e os arquivos `ph_*.glsl` são portados do [Photon Shaders](https://github.com/sixthsurge/photon), de Benjamin Stott ("SixthSurge") e contribuidores. Essas partes seguem a [Photon Shaders License](src/main/resources/hyperion/photon/LICENSE.txt), não o MIT. Em resumo: não podem ser redistribuídas em plataformas que paguem o criador (como Modrinth e CurseForge) nem vendidas sem permissão escrita do autor.
