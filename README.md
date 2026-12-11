@@ -77,6 +77,7 @@ The vanilla video settings menu was replaced by a modern interface with 5 tabs (
 - Minecraft 1.5.2 with **Forge 7.8.1.738**.
 - GPU with OpenGL 3.3 or higher (OpenGL 4.3+ recommended for full VAO+MDI).
 - **Java 8** (recommended for Forge 1.5.2 and the JVM flags below; make sure your instance is not running on Java 6/7).
+- **Updated LWJGL 2 (Highly Recommended):** In modern launchers like Prism Launcher or MultiMC, update the instance's **LWJGL 2** component to the latest available version (e.g., `2.9.4-nightly`) to ensure proper OpenGL 4.3+ context creation and window/input stability.
 
 #### Recommended memory and JVM arguments
 
@@ -93,11 +94,12 @@ To reduce garbage collector (GC) stutters when loading chunks quickly with shade
 ### Installation
 
 1. Set up a Minecraft 1.5.2 instance with **Forge 7.8.1.738** and **Java 8** (recommended: Prism Launcher / MultiMC).
-2. Set memory to **2048 MiB (min) / 4096 MiB (max)** and paste the recommended JVM arguments.
-3. Remove **OptiFine** or **FPS Plus** if installed.
-4. Download `hyperion152-<version>-mc1.5.2.jar` from the [Releases](../../releases) page.
-5. Put the file in your instance's **`coremods`** folder (not `mods`).
-6. Launch the game — shaders and LODs work out of the box!
+2. In the instance's *Version* tab, select **LWJGL 2** and update it to the newest available build (`2.9.4-nightly`).
+3. Set memory allocation to **2048 MiB (min) / 4096 MiB (max)** and paste the recommended JVM arguments.
+4. Remove **OptiFine** or **FPS Plus** if installed.
+5. Download `hyperion152-<version>-mc1.5.2.jar` from the [Releases](../../releases) page.
+6. Put the file in your instance's **`coremods`** folder (not `mods`).
+7. Launch the game — shaders and LODs work out of the box!
 
 ### Commands
 
@@ -187,7 +189,7 @@ O sistema de terreno distante renderiza o horizonte muito além da distância de
 A propagação da luz de blocos emissores (tochas, redstone, lava e blocos de mods) foi otimizada para evitar engasgos em movimentação rápida:
 
 - **Leitura dividida entre frames:** a varredura de blocos roda em fatias de tempo (máximo ~1 ms por quadro).
-- **Volume em dupla resolução:** até 32 blocos da câmera, a luz é calculada em grade fina bloco a bloco (1×1). Além dessa distância, um volume secundário com células de 2 blocos reduz o consumo de memória de ~100 MB para apenas ~22 MB no alcance máximo (64 blocos), com transição suave no shader.
+- **Volume em dupla resolução:** até 32 blocos da câmera, a luz é calculada em grade fina bloco a bloco (1×1). Além dessa distância, um volume secundário com células de 2 blocos reduz o consumo de memória de ~100 MB para apenas ~22 MB no alcance máximo (64 blocks), com transição suave no shader.
 
 #### Menu de vídeo e opções nativas
 
@@ -206,6 +208,7 @@ O menu de opções de vídeo vanilla foi substituído por uma interface moderna 
 - Minecraft 1.5.2 com **Forge 7.8.1.738**.
 - GPU com suporte a OpenGL 3.3 ou superior (OpenGL 4.3+ recomendado para VAO+MDI completo).
 - **Java 8** (recomendado para Forge 1.5.2 e para as flags de JVM abaixo; garanta que a instância não esteja rodando no Java 6/7).
+- **LWJGL 2 atualizado (Altamente Recomendado):** Em launchers modernos como Prism Launcher ou MultiMC, atualize o componente **LWJGL 2** da instância para a versão mais recente disponível (ex: `2.9.4-nightly`) para garantir estabilidade no contexto OpenGL 4.3+ e evitar problemas de janela/input.
 
 #### Memória e argumentos de JVM recomendados
 
@@ -222,11 +225,12 @@ Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapi
 ### Instalação
 
 1. Crie uma instância do Minecraft 1.5.2 com **Forge 7.8.1.738** e **Java 8** (recomendado: Prism Launcher / MultiMC).
-2. Configure a memória para **2048 MiB (mínimo) / 4096 MiB (máximo)** e cole os argumentos de JVM recomendados.
-3. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
-4. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de [Releases](../../releases).
-5. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
-6. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
+2. Na aba *Versão* (ou *Version*) da instância, selecione o **LWJGL 2** e atualize para a versão mais recente (`2.9.4-nightly`).
+3. Configure a memória para **2048 MiB (mínimo) / 4096 MiB (máximo)** e cole os argumentos de JVM recomendados.
+4. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
+5. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de [Releases](../../releases).
+6. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
+7. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
 
 ### Comandos
 
