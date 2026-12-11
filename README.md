@@ -97,7 +97,7 @@ To reduce garbage collector (GC) stutters when loading chunks quickly with shade
 2. In the instance's *Version* tab, select **LWJGL 2** and update it to the newest available build (`2.9.4-nightly`).
 3. Set memory allocation to **2048 MiB (min) / 4096 MiB (max)** and paste the recommended JVM arguments.
 4. Remove **OptiFine** or **FPS Plus** if installed.
-5. Download `hyperion152-<version>-mc1.5.2.jar` from the [Releases](../../releases) page.
+5. Download `hyperion152-2.0.2-mc1.5.2.jar` from the [Releases](../../releases) page.
 6. Put the file in your instance's **`coremods`** folder (not `mods`).
 7. Launch the game — shaders and LODs work out of the box!
 
@@ -228,7 +228,7 @@ Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapi
 2. Na aba *Versão* (ou *Version*) da instância, selecione o **LWJGL 2** e atualize para a versão mais recente (`2.9.4-nightly`).
 3. Configure a memória para **2048 MiB (mínimo) / 4096 MiB (máximo)** e cole os argumentos de JVM recomendados.
 4. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
-5. Baixe o `hyperion152-<versão>-mc1.5.2.jar` na página de [Releases](../../releases).
+5. Baixe o `hyperion152-2.0.2-mc1.5.2.jar` na página de [Releases](../../releases).
 6. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
 7. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
 
