@@ -27,7 +27,7 @@ public final class HyperionConfig {
     public static boolean enableSmartAnimations = true;
     public static boolean enableParticleCulling = true;
     public static boolean enableShaders = true;
-    public static int shadowDistance = 56;
+    public static int shadowDistance = 128;
     public static int shadowResolution = 1024;
     /** 0 = auto (ver {@link #effectiveMeshingThreads()}). */
     public static int meshingThreads = 0;
@@ -67,9 +67,9 @@ public final class HyperionConfig {
     public static int contrast = 105;
 
     public static boolean enableLodRenderer = true;
-    public static int lodDistanceChunks = 64;
+    public static int lodDistanceChunks = 128;
     /** Geracao distante: 0 = desligada (so chunks existentes), 1 = Surface, 2 = Features. */
-    public static int lodGenMode = 0;
+    public static int lodGenMode = 2;
     /** Features: ate onde plantar arvores; alem disso o terreno e preenchido como no Surface. */
     public static int lodFeaturesRange = 48;
     /** Nao desenha o LOD tapado pelo terreno real (LodOcclusion). */
@@ -128,7 +128,7 @@ public final class HyperionConfig {
         enableSmartAnimations = getBool(props, "render.smartAnimations", enableSmartAnimations);
         enableParticleCulling = getBool(props, "render.particleCulling", enableParticleCulling);
         enableShaders = getBool(props, "render.shaders", enableShaders);
-        shadowDistance = getInt(props, "render.shadowDistance", shadowDistance, 24, 128);
+        shadowDistance = getInt(props, "render.shadowDistance", shadowDistance, 24, 256);
         shadowResolution = getInt(props, "render.shadowResolution", shadowResolution, 512, 2048);
         meshingThreads = getInt(props, "render.meshingThreads", meshingThreads, 0, 8);
         // Configs anteriores a versao 2 salvaram o antigo padrao fixo (2): migra para auto.

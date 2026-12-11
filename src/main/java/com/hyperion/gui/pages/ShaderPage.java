@@ -25,7 +25,7 @@ public final class ShaderPage {
         OptionPage p = new OptionPage("Shaders");
 
         // Sombras
-        Option shadowDist = new SliderOption(Lang.t("Distância das sombras", "Shadow distance"), IntValue.config("shadowDistance"), 24, 128, 8,
+        Option shadowDist = new SliderOption(Lang.t("Distância das sombras", "Shadow distance"), IntValue.config("shadowDistance"), 24, 256, 8,
                 SliderOption.suffix(Lang.t(" blocos", " blocks")),
                 Lang.t("Até onde as sombras do sol e da lua são desenhadas.", "How far sun and moon shadows are drawn."), Lang.t("Impacto no desempenho: alto.", "Performance impact: high."))
                 .requires(shaders);

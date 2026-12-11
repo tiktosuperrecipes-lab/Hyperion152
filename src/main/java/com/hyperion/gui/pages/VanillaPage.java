@@ -38,7 +38,7 @@ public final class VanillaPage {
         p.add(new SliderOption(Lang.t("Distância de renderização", "Render distance"), new IntValue() {
             public int get() { return 3 - s.renderDistance; }
             public void set(int v) { s.setOptionValue(EnumOptions.RENDER_DISTANCE, (3 - v) - s.renderDistance); }
-        }, 0, 3, 1, new SliderOption.Format() {
+        }, 0, 2, 1, new SliderOption.Format() {
             public String format(int v) { return distances()[v]; }
         }, Lang.t("Raio de chunks desenhados com detalhe total.", "Radius of chunks drawn in full detail."),
                 Lang.t("Além desse raio o Hyperion desenha o terreno distante (LOD), bem mais leve.", "Beyond this radius Hyperion draws distant terrain (LOD), much lighter."),

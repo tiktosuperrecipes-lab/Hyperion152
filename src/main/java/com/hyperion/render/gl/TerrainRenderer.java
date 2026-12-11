@@ -493,6 +493,7 @@ public final class TerrainRenderer {
     }
 
     private static int getRenderRadiusChunks(Minecraft mc) {
+        if (mc.gameSettings.renderDistance < 1) mc.gameSettings.renderDistance = 1; // maximo de 8 chunks
         int chunks = 16 >> mc.gameSettings.renderDistance;
         return chunks < 2 ? 2 : chunks;
     }
