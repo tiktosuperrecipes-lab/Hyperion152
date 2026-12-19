@@ -21,6 +21,9 @@ final class LodCells {
     /** Passo > 1: tronco de 1 bloco sob a copa (offset dx | dz << 8 dentro da celula, cor da casca). */
     final boolean[] hasTrunk;
     final int[] trunkOff, trunkCol;
+    /** Chao solido natural: cor media da rocha e espessura media do solo sob o topo (-1 = lateral de cor unica). */
+    final int[] deep0Col;
+    final float[] soil0;
 
     private final float[] hs;
     private final int[] sums = new int[4];
@@ -38,6 +41,7 @@ final class LodCells {
         top0Col = new int[size]; side0Col = new int[size]; a0 = new int[size];
         top1Col = new int[size]; side1Col = new int[size]; a1 = new int[size];
         hasTrunk = new boolean[size]; trunkOff = new int[size]; trunkCol = new int[size];
+        deep0Col = new int[size]; soil0 = new float[size];
         hs = new float[step * step];
     }
 
@@ -53,6 +57,7 @@ final class LodCells {
         type[ci] = LodColumnData.TYPE_EMPTY;
         has0[ci] = false; has1[ci] = false; top0Face[ci] = false; bottom1Face[ci] = false; hasTrunk[ci] = false;
         wTop[ci] = 0.0F;
+        soil0[ci] = -1.0F;
         if (col == null) return;
         int lx0 = bx & 15, lz0 = bz & 15;
 
@@ -127,6 +132,7 @@ final class LodCells {
             int sky = sums[3];
             side0Col[ci] = avgColor(col, lx0, lz0, LodColumnData.TYPE_SOLID, 1);
             a0[ci] = LodMesher.pack(LodMesher.MAT_GENERIC, sky);
+            avgDeep(col, lx0, lz0, ci);
             return;
         }
 
@@ -185,6 +191,24 @@ final class LodCells {
         if (under > 0) hi0[ci] = hs[Math.min(under - 1, (under * 3) / 4)];
         if (bush) lo1[ci] = hi0[ci];
         else if ((nh - under) * 4 >= nh) hi0[ci] = lo;
+    }
+
+    /** Rocha e espessura do solo medias das colunas solidas com camadas (maioria); senao soil0 fica -1. */
+    private void avgDeep(LodColumnData col, int lx0, int lz0, int ci) {
+        int r = 0, g = 0, b = 0, depth = 0, c = 0, total = 0;
+        for (int dz = 0; dz < step; dz++) for (int dx = 0; dx < step; dx++) {
+            int i = ((lz0 + dz) << 4) | (lx0 + dx);
+            if (col.topType[i] != LodColumnData.TYPE_SOLID || isFloating(col, i)) continue;
+            total++;
+            int v = col.deepColor[i], d = LodColumnData.soilDepth(v);
+            if (d < 0) continue;
+            r += (v >> 16) & 0xFF; g += (v >> 8) & 0xFF; b += v & 0xFF;
+            depth += d;
+            c++;
+        }
+        if (c == 0 || c * 2 < total) return;
+        deep0Col[ci] = ((r / c) << 16) | ((g / c) << 8) | (b / c);
+        soil0[ci] = (float) depth / c;
     }
 
     /** Tronco nesta celula ou a ate um passo de distancia (mesmo chunk): a copa vizinha nao esta solta. */

@@ -177,9 +177,16 @@ void main() {
     }
     vec4 surf = texelFetch(u_TransColor, px, 0);
     float type = floor(abs(data.w));
-    float lq = floor((abs(data.w) - type) / 0.9 * 256.0 + 0.5);
-    float sl = floor(lq / 16.0) / 15.0;
-    float bl = mod(lq, 16.0) / 15.0;
+    float sl, bl;
+    if (type < 1.5) { // agua: sl15 * 32 + bl30 (ver terrain_sh_water.frag)
+        float lqw = floor((abs(data.w) - type) / 0.9 * 512.0 + 0.5);
+        sl = floor(lqw / 32.0) / 15.0;
+        bl = mod(lqw, 32.0) / 30.0;
+    } else {
+        float lq = floor((abs(data.w) - type) / 0.9 * 256.0 + 0.5);
+        sl = floor(lq / 16.0) / 15.0;
+        bl = mod(lq, 16.0) / 15.0;
+    }
     bool fromBelow = data.w < 0.0; // superficie da agua vista de baixo
     bool lodWater = type > 3.5; // fora da projecao real: distancias vem de u_LodWaterDist
     bool isWater = type < 1.5 || lodWater;
@@ -247,7 +254,8 @@ void main() {
     if (!lodWater && rDist >= 999.0) {
         // Agua real sobre o LOD (borda dos chunks reais / dither): o fundo esta so na distancia do LOD.
         float sa = texelFetch(u_SceneColor, px, 0).a;
-        if (sa < -0.5) thickness = max(-sa - tDist, 0.0);
+        // A face de saida da agua limita o caminho: sem ela, o LOD vira "fundo" a centenas de blocos e fica preto.
+        if (sa < -0.5) thickness = max(min(-sa, bDist) - tDist, 0.0);
     }
     if (lodWater) {
         // Agua distante (draw_distant_water do Photon): sem refracao, espessura ate o fundo do LOD.

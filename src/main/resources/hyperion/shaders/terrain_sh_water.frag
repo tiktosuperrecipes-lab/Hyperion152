@@ -35,7 +35,8 @@ void main() {
     vec3 srgb = isWater > 0.5 ? mix(texBase, vec3(0.03, 0.19, 0.30), 0.42) : texBase / ph_vanilla_face_shade(N);
     PhMaterial m = ph_material(isWater > 0.5 ? 0 : v_Mat, clamp01(srgb), fract(v_WorldPos - N * 0.01));
     ph_sample_block_tint(v_RelPos, N);
-    vec3 baseCol = ph_diffuse(m, N, u_LightDir, V, bl, sl, 1.0, shs.color, 0.0, 1.0, cloud, u_DayFactor);
+    float blDyn = ph_apply_dyn_light(v_RelPos, N, bl);
+    vec3 baseCol = ph_diffuse(m, N, u_LightDir, V, blDyn, sl, 1.0, shs.color, 0.0, 1.0, cloud, u_DayFactor);
 
     float rawNdotV = max(dot(rippleN, V), 0.0);
     float geoNdotV = max(dot(N, V), 0.0);
@@ -57,8 +58,10 @@ void main() {
     if (u_TransPass == 1) {
         float lq = 0.9 * (floor(sl * 15.0 + 0.5) * 16.0 + floor(bl * 15.0 + 0.5)) / 256.0;
         if (isWater > 0.5) {
+            // Agua (tipo 1): bl em meio nivel (31 passos) para nao formar degraus; cabe na precisao do RGBA16F em [1, 2).
+            float lqw = 0.9 * (floor(sl * 15.0 + 0.5) * 32.0 + floor(bl * 30.0 + 0.5)) / 512.0;
             fragColor = vec4(ph_light_color() * spec, shadow);
-            o_Data = vec4(rippleN, (gl_FrontFacing ? 1.0 : -1.0) * (1.0 + lq)); // negativo = superficie vista de baixo
+            o_Data = vec4(rippleN, (gl_FrontFacing ? 1.0 : -1.0) * (1.0 + lqw)); // negativo = superficie vista de baixo
         } else {
             float a = isPortal ? clamp01(tex.a * 1.6) : tex.a * v_Color.a; // portal mais denso
             if (a < 0.004) discard;

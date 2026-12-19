@@ -22,5 +22,9 @@ void main() {
     v_RelPos = relPos;
     v_WorldPos = relPos + u_CamPos;
     v_FogDist = length(viewPos.xyz);
-    v_Mat = 254;
+    // Luz propria do bloco marcada no normal (RegionBuffer): 252 = emissor real (luz >= 10), 251 = nao emissor,
+    // 254 = desconhecido (o renderizador do mod gravou normais de verdade): heuristica por luz do vertice.
+    float mark = length(gl_Normal);
+    float lv = floor((mark - 0.2) / 0.025 + 0.5);
+    v_Mat = mark > 0.8 ? 254 : (mark > 0.1 && lv >= 10.0 ? 252 : 251);
 }

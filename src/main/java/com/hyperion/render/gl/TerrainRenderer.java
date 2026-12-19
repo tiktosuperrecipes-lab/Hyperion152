@@ -164,6 +164,7 @@ public final class TerrainRenderer {
             maxSnapMs = Math.max(maxSnapMs, TerrainWork.lastSnapNs / 1000000.0D);
             maxUploadMs = Math.max(maxUploadMs, TerrainWork.lastUploadNs / 1000000.0D);
             FrameState.ensureMatrices();
+            HandheldLight.update(world, camX, camY, camZ, partialTicks);
             readFogState(viewer);
             long visStart = System.nanoTime();
             VisibilityCuller.compute(camX, camY, camZ, radius, FRUSTUM);
@@ -382,6 +383,7 @@ public final class TerrainRenderer {
         sh.setUniform4f("u_FogColor", cachedFogR, cachedFogG, cachedFogB, cachedFogA);
         sh.setUniform1f("u_FogStart", cachedFogStart);
         sh.setUniform1f("u_FogEnd", cachedFogEnd);
+        HandheldLight.applyUniforms(sh);
         if (rich) {
             sh.setUniform3f("u_CamPos", wCamX, wCamY, wCamZ);
             sh.setUniform1f("u_Time", timeSec);

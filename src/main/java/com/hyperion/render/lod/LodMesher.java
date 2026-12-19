@@ -21,6 +21,8 @@ public final class LodMesher {
     /** AO de contato (base de parede encostada no chao vizinho): faixa de 1 bloco, so nos passos proximos. */
     private static final float AO_HEIGHT = 1.0F, AO_DARK = 0.55F, CANOPY_SHADE = 0.7F;
     private static final int AO_MAX_STEP = 2;
+    /** Lateral em camadas: franja do topo no 1o bloco (mistura topo/solo), solo, e rocha escurecendo para baixo. */
+    private static final float FRINGE_MIX = 0.6F, ROCK_SHADE_PER_BLOCK = 0.012F, ROCK_SHADE_MIN = 0.78F;
 
     private static final int[] DIR_X = { 0, 0, -1, 1 };
     private static final int[] DIR_Z = { -1, 1, 0, 0 };
@@ -118,8 +120,15 @@ public final class LodMesher {
                     if (cells.has0[ci]) {
                         int c = subtract(NO_FLOOR, cells.hi0[ci], cells, ni, pieces, false, contact);
                         for (int k = 0; k < c; k += 2) {
-                            emitSideAo(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
-                                    cells.side0Col[ci], cells.a0[ci], ao && k == 0 && contact[0]);
+                            boolean pieceAo = ao && k == 0 && contact[0];
+                            if (cells.soil0[ci] >= 0.0F) {
+                                emitLayered(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1], cells.hi0[ci],
+                                        cells.soil0[ci], cells.top0Col[ci], cells.side0Col[ci], cells.deep0Col[ci],
+                                        cells.a0[ci], pieceAo);
+                            } else {
+                                emitSideAo(out, d, x0, x1, z0, z1, pieces[k], pieces[k + 1],
+                                        cells.side0Col[ci], cells.a0[ci], pieceAo);
+                            }
                         }
                     }
                     if (cells.has1[ci]) {
@@ -176,6 +185,55 @@ public final class LodMesher {
     private static int shade(int rgb, float f) {
         return ((int) (((rgb >> 16) & 0xFF) * f) << 16) | ((int) (((rgb >> 8) & 0xFF) * f) << 8)
                 | (int) ((rgb & 0xFF) * f);
+    }
+
+    /**
+     * Lateral [bot,top] do chao com topo em hi: franja [hi-1,hi] (so com solo), solo ate hi-soil e rocha abaixo.
+     * O AO de contato vai so no trecho mais baixo.
+     */
+    private static void emitLayered(IntList out, int d, float x0, float x1, float z0, float z1, float bot, float top,
+            float hi, float soil, int topRgb, int sideRgb, int rockRgb, int alpha, boolean ao) {
+        float rockTop = hi - soil, fringeBot = hi - Math.min(1.0F, soil);
+        if (bot < rockTop) {
+            float t = Math.min(top, rockTop);
+            emitWall(out, d, x0, x1, z0, z1, bot, t, rockShade(rockRgb, rockTop - bot), rockShade(rockRgb, rockTop - t),
+                    alpha, ao);
+        }
+        float sb = Math.max(bot, rockTop), st = Math.min(top, fringeBot);
+        if (st > sb) emitWall(out, d, x0, x1, z0, z1, sb, st, sideRgb, sideRgb, alpha, ao && sb == bot);
+        float fb = Math.max(bot, fringeBot), ft = Math.min(top, hi);
+        if (ft > fb && hi > fringeBot) {
+            int mix = lerp(sideRgb, topRgb, FRINGE_MIX);
+            float span = hi - fringeBot;
+            emitWall(out, d, x0, x1, z0, z1, fb, ft, lerp(sideRgb, mix, (fb - fringeBot) / span),
+                    lerp(sideRgb, mix, (ft - fringeBot) / span), alpha, ao && fb == bot);
+        }
+    }
+
+    private static int rockShade(int rgb, float below) {
+        return shade(rgb, Math.max(ROCK_SHADE_MIN, 1.0F - below * ROCK_SHADE_PER_BLOCK));
+    }
+
+    private static int lerp(int a, int b, float t) {
+        int r = (int) (((a >> 16) & 0xFF) + (((b >> 16) & 0xFF) - ((a >> 16) & 0xFF)) * t);
+        int g = (int) (((a >> 8) & 0xFF) + (((b >> 8) & 0xFF) - ((a >> 8) & 0xFF)) * t);
+        int bl = (int) ((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * t);
+        return (r << 16) | (g << 8) | bl;
+    }
+
+    /** Lateral com cores botRgb/topRgb nas pontas e, com ao, faixa escura no primeiro bloco. */
+    private static void emitWall(IntList out, int d, float x0, float x1, float z0, float z1,
+            float bot, float top, int botRgb, int topRgb, int alpha, boolean ao) {
+        if (top - bot < 0.01F) return;
+        if (!ao) {
+            emitSide(out, d, x0, x1, z0, z1, bot, top, botRgb, topRgb, alpha);
+            return;
+        }
+        float mid = Math.min(top, bot + AO_HEIGHT);
+        int midRgb = lerp(botRgb, topRgb, (mid - bot) / (top - bot));
+        float t = (mid - bot) / AO_HEIGHT;
+        emitSide(out, d, x0, x1, z0, z1, bot, mid, shade(botRgb, AO_DARK), shade(midRgb, AO_DARK + (1.0F - AO_DARK) * t), alpha);
+        if (top > mid) emitSide(out, d, x0, x1, z0, z1, mid, top, midRgb, topRgb, alpha);
     }
 
     /** Lateral com faixa de AO (gradiente escuro -> normal) no primeiro bloco acima do contato. */

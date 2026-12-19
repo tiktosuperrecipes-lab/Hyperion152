@@ -1,3 +1,4 @@
+#define MAT_GRASS_SIDE_CODE 253
 // Entradas e sombreamento comum do terreno (opaco/cutout/fallback/agua) com a iluminacao do Photon.
 
 uniform sampler2D u_BlockAtlas;
@@ -42,6 +43,7 @@ vec3 ph_apply_vanilla_fog(vec3 hdr) {
 vec3 ph_light_surface(PhMaterial m, vec3 N, vec3 V, float bl, float sl) {
     float NoL = dot(N, u_LightDir);
     ph_sample_block_tint(v_RelPos, N);
+    bl = ph_apply_dyn_light(v_RelPos, N, bl);
     float cloud = ph_cloud_shadow(v_RelPos);
     PhShadow sh = ph_filtered_shadows(v_RelPos, v_WorldPos, N, u_LightDir, NoL, sl, m.sss, cloud);
     float sss_vis = mix(linear_step(0.80, 0.93, sl), 1.0, sh.map_weight);
@@ -58,12 +60,13 @@ vec3 ph_shade_terrain_color(vec3 rgb, int code) {
     float shade = (code >= 2 && code <= 4) ? 1.0 : ph_vanilla_face_shade(N);
     vec3 srgb = clamp01(rgb / shade);
 
-    if (code == 254) {
+    if (code >= 251 && code <= 254 && code != MAT_GRASS_SIDE_CODE) {
         // Fullbright (luz de bloco e do ceu 15/15): mods desenham assim o que nao deve ser iluminado (feixes etc.).
         if (v_LightCoord.x > 0.95 && v_LightCoord.y > 0.95) return ph_from_vanilla(rgb);
-        // Bloco vanilla (fallback): sem id por vertice, material por heuristica.
+        // Fallback: emissor pelo bloco real (252); 254 = sem marca, heuristica pela luz do vertice.
         float sat = abs(v_Color.g - v_Color.r) + abs(v_Color.g - v_Color.b);
-        code = bl > 0.9 ? 36 : (sat > 0.03 ? 14 : 0);
+        bool emits = code == 252 || (code == 254 && bl > 0.9);
+        code = emits ? 36 : (sat > 0.03 ? 14 : 0);
     }
 
     PhMaterial m = ph_material(code, srgb, fract(v_WorldPos - N * 0.01));

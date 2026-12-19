@@ -120,6 +120,13 @@ public final class HyperionPages {
                 SliderOption.suffix(" chunks"),
                 Lang.t("Até onde o terreno distante é desenhado.", "How far distant terrain is drawn."), Lang.t("Impacto no desempenho: médio.", "Performance impact: medium."))
                 .requires(lod));
+        p.add(new CycleOption(Lang.t("Qualidade do detalhe", "Detail quality"), IntValue.config("lodQuality"),
+                new String[] { Lang.t("Baixo", "Low"), Lang.t("Médio", "Medium"), Lang.t("Alto", "High"), "Ultra" },
+                Lang.t("Até onde o terreno distante mantém o detalhe máximo antes de simplificar.", "How far distant terrain keeps full detail before simplifying."),
+                Lang.t("Baixo: detalhe curto, o mais leve. Médio: equilibrado (padrão).", "Low: short detail, the lightest. Medium: balanced (default)."),
+                Lang.t("Alto e Ultra: detalhe bem mais longe; usam mais memória de vídeo e podem reduzir o FPS.", "High and Ultra: detail much farther; use more video memory and may lower FPS."),
+                Lang.t("Ultra também gera o terreno inexplorado com mais detalhe (mais CPU e cache).", "Ultra also generates unexplored terrain in more detail (more CPU and cache)."))
+                .requires(lod));
         p.add(CycleOption.toggle(Lang.t("Ocultar terreno tapado", "Occlusion culling"), IntValue.config("enableLodOcclusion"),
                 Lang.t("Não desenha o terreno distante escondido atrás de paredes, morros e cavernas.", "Skips distant terrain hidden behind walls, hills and caves."),
                 Lang.t("Vidro, água e folhas com furos continuam mostrando o que há atrás.", "Glass, water and leaves with gaps still show what is behind them."),

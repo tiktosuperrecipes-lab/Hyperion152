@@ -40,6 +40,7 @@ void main() {
     float sl = ph_light_level(v_LightCoord.y);
     PhMaterial m = ph_material(0, clamp01(tex.rgb), vec3(0.5));
     ph_sample_block_tint(rel, N);
+    bl = ph_apply_dyn_light(rel, N, bl);
 
     float NoL = dot(N, u_LightDir);
     float cloud = ph_cloud_shadow(rel);

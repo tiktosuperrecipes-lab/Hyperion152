@@ -193,6 +193,16 @@ final class LodSectors {
     }
 
     /**
+     * Fim (blocos alem da borda dos chunks reais) dos passos 1, 2, 4 e 8 por qualidade: Baixo, Medio, Alto, Ultra.
+     * Ate o fim do passo 4 o terreno gerado e lido bloco a bloco (LodGenerator).
+     */
+    private static final float[][] STEP_LIMITS = {
+            { 16.0F, 96.0F, 320.0F, 768.0F },
+            { 48.0F, 192.0F, 512.0F, 1024.0F },
+            { 128.0F, 384.0F, 512.0F, 1024.0F },
+            { 256.0F, 512.0F, 768.0F, 1536.0F } };
+
+    /**
      * Passo pela distancia alem da borda dos chunks reais: detalhe total logo depois da borda.
      * Setores inteiramente escondidos sob os chunks reais ficam no passo mais barato.
      */
@@ -205,10 +215,11 @@ final class LodSectors {
         float hidden = Math.max(16.0F, realEdge - 24.0F) - 16.0F;
         if (fx * fx + fz * fz < hidden * hidden) return 4; // coberto pelo terreno real; aparece so onde o carregamento real ainda nao chegou
         float beyond = (float) Math.sqrt(nx * nx + nz * nz) - realEdge;
-        if (beyond < 48.0F) return 1;
-        if (beyond < 192.0F) return 2;
-        if (beyond < 512.0F) return 4;
-        if (beyond < 1024.0F) return 8;
+        float[] lim = STEP_LIMITS[Math.max(0, Math.min(3, HyperionConfig.lodQuality))];
+        if (beyond < lim[0]) return 1;
+        if (beyond < lim[1]) return 2;
+        if (beyond < lim[2]) return 4;
+        if (beyond < lim[3]) return 8;
         return 16;
     }
 

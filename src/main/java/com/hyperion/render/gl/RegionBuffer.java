@@ -292,6 +292,9 @@ public class RegionBuffer {
             }
             int rtype = b.getRenderType();
             if (rtype > 39) { diagModBlocksCompiled++; diagLastModBlock = b.getClass().getSimpleName() + ":rt=" + rtype; }
+            // Marca de material no normal (sem uso no terreno): 0 = nao emite; 0.2 + 0.025 * luz = emissor real.
+            int lv = b.getLightValue(world, wx, wy, wz);
+            tess.setNormal(0.0F, 0.0F, lv > 0 ? 0.2F + 0.025F * Math.min(15, lv) : 0.0F);
             try {
                 rb.renderBlockByRenderType(b, wx, wy, wz);
                 rb.clearOverrideBlockTexture();

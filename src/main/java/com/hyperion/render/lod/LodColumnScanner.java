@@ -32,6 +32,8 @@ final class LodColumnScanner {
     private static final int MAX_UNLIT_LAYER = 32;
     /** Casca do tronco sob a copa. */
     private static final float TRUNK_SHADE = 0.6F;
+    /** Profundidade procurada abaixo do topo ate achar a rocha sob o solo. */
+    private static final int SOIL_SCAN = 8;
 
     private LodColumnScanner() {
     }
@@ -123,7 +125,8 @@ final class LodColumnScanner {
         out.groundSky[idx] = (byte) sky;
 
         boolean natural = isNatural(block, id);
-        if (!natural) {
+        if (natural) layers(src, lx, lz, y, block, color, out, idx);
+        else {
             // Construcao: a lateral mostra a parede sob o telhado/beiral, nao a cor do topo.
             int wall = wallColor(src, lx, lz, y, id);
             if (wall >= 0) out.sideColor[idx] = wall;
@@ -182,6 +185,41 @@ final class LodColumnScanner {
         int g = y - 1;
         while ((g = next(src, lx, g, lz)) >= 0 && isWater(src.id(lx, g, lz))) g--;
         setGround(src, lx, lz, g, -1, out, idx, lit);
+    }
+
+    /**
+     * Camadas da lateral do terreno natural: sideColor = solo logo abaixo do topo (terra, areia, ...) e deepColor =
+     * primeira rocha abaixo dele, com a espessura do solo. Topo de rocha exposta: espessura 0 (lateral toda rocha).
+     */
+    private static void layers(Source src, int lx, int lz, int y, Block top, int topColor, LodColumnData out, int idx) {
+        if (!isSoil(top)) {
+            out.deepColor[idx] = LodColumnData.packDeep(topColor, 0);
+            return;
+        }
+        int soil = -1, depth = SOIL_SCAN + 1, rock = -1;
+        for (int yy = y - 1; yy >= Math.max(0, y - SOIL_SCAN); yy--) {
+            Block b = blockAt(src, lx, yy, lz);
+            int bid = src.id(lx, yy, lz);
+            if (b == null || isWater(bid)) break; // caverna/agua: o solo segue ate onde se ve
+            int c = src.color(b, bid, src.meta(lx, yy, lz));
+            if (isSoil(b)) {
+                if (soil < 0) soil = c;
+                continue;
+            }
+            rock = c;
+            depth = y - yy;
+            break;
+        }
+        // Grama direto sobre rocha: a lateral do bloco de grama e terra.
+        if (soil < 0) soil = top.blockMaterial == Material.grass ? src.color(Block.dirt, Block.dirt.blockID, 0) : topColor;
+        out.sideColor[idx] = soil;
+        out.deepColor[idx] = LodColumnData.packDeep(rock >= 0 ? rock : soil, depth);
+    }
+
+    private static boolean isSoil(Block b) {
+        Material m = b.blockMaterial;
+        return m == Material.grass || m == Material.ground || m == Material.sand || m == Material.clay
+                || m == Material.craftedSnow || m == Material.snow;
     }
 
     /** Terreno natural: o topo representa a lateral e o subsolo e macico. */

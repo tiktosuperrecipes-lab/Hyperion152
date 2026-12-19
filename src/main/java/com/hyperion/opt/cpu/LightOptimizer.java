@@ -84,6 +84,8 @@ public final class LightOptimizer {
                 }
             }
 
+            // Recalcula com os vizinhos ja escurecidos: o valor de antes vinha da propria luz removida.
+            targetLight = computeLightValue(world, st.chunks, baseCx, baseCz, type, originX, originY, originZ);
             if (targetLight > 0 && incTail < QUEUE_CAP) {
                 setLight(world, st, baseCx, baseCz, type, originX, originY, originZ, targetLight);
                 st.incQueue[incTail++] = pack(0, 0, originY, targetLight);

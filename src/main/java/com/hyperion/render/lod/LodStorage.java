@@ -27,7 +27,7 @@ import net.minecraft.server.MinecraftServer;
 
 public final class LodStorage {
 
-    private static final int MAGIC = 0x484C4F4E; // v8: gelo raso e tinta de blocos de mods
+    private static final int MAGIC = 0x484C4F4F; // v8: gelo raso e tinta de blocos de mods; v9: camadas solo/rocha
     private static final int MAGIC_V5 = 0x484C4F4B; // v5: so dados reais; v6: origem e resolucao; v7: horario por coluna
     /** Origem de uma gravacao: gerado, lido do .mca ou copiado do chunk carregado. */
     private static final int GENERATED = 0, SAVED = 1, LIVE = 2;
@@ -345,7 +345,7 @@ public final class LodStorage {
                 int localKey = in.readShort() & 0x3FF;
                 int lx = localKey & 31, lz = (localKey >> 5) & 31;
                 LodColumnData col = LodColumnData.readFrom((reg.rx << 5) | lx, (reg.rz << 5) | lz, in, version);
-                if (version < 8) {
+                if (version < 9) {
                     // Cores antigas: o gerado e refeito e o real e conferido de novo com o .mca.
                     if (col.source != LodColumnData.SRC_REAL) continue;
                     col.stamp = 0;

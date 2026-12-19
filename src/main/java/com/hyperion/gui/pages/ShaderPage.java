@@ -124,6 +124,10 @@ public final class ShaderPage {
                 Lang.t("Fontes de luz tingem o ambiente com a própria cor (a lava ilumina em laranja, por exemplo).", "Light sources tint their surroundings with their own color (lava glows orange, for example)."),
                 Lang.t("Desligada: luz de blocos com cor única, um pouco mais leve.", "Off: single-color block light, slightly lighter."))
                 .requires(shaders));
+        p.add(new CycleOption(Lang.t("Luz dinâmica na mão", "Dynamic handheld light"), IntValue.config("handheldLight"),
+                new String[] { Lang.t("Desligada", "OFF"), Lang.t("Só jogador", "Player only"), Lang.t("Todas as entidades", "All entities") },
+                Lang.t("Tochas, glowstone, balde de lava e outros itens luminosos iluminam o ambiente em tempo real.", "Torches, glowstone, lava buckets and other light-emitting items light up their surroundings in real time."),
+                Lang.t("Funciona também sem shaders (sem cor). Todas as entidades: mobs, jogadores e itens dropados.", "Also works without shaders (no color). All entities: mobs, players and dropped items.")));
         p.add(new SliderOption(Lang.t("Alcance da luz colorida", "Colored light range"), IntValue.config("coloredLightRange"), 8, 64, 8,
                 SliderOption.suffix(Lang.t(" blocos", " blocks")),
                 Lang.t("Distância da câmera até onde a cor das fontes de luz é calculada. Mais alto pesa mais na CPU.", "Distance from the camera up to which light source colors are computed. Higher costs more CPU."), reload())

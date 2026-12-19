@@ -2,6 +2,7 @@ package com.hyperion.render.lod;
 
 import java.lang.reflect.Field;
 import net.minecraft.block.Block;
+import net.minecraft.block.material.Material;
 import net.minecraft.util.MathHelper;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
@@ -163,10 +164,20 @@ final class LodFarSampler {
         col.topY[i] = (short) y;
         col.canopyBottomY[i] = (short) y;
         col.groundY[i] = (short) y;
-        col.sideColor[i] = blockColor(top, biome);
-        col.topColor[i] = cold ? blockColor(Block.snow.blockID, biome) : col.sideColor[i];
+        int filler = biome.fillerBlock & 0xFF;
+        Block topBlock = Block.blocksList[top];
+        boolean rockTop = topBlock == null || topBlock.blockMaterial == Material.rock;
+        col.topColor[i] = cold ? blockColor(Block.snow.blockID, biome) : blockColor(top, biome);
+        col.sideColor[i] = rockTop ? blockColor(top, biome) : blockColor(filler, biome);
+        // Sob areia o vanilla gera arenito; nos demais, pedra (cores reais do atlas).
+        int rock = rockTop ? col.sideColor[i]
+                : blockColor(filler == Block.sand.blockID ? Block.sandStone.blockID : Block.stone.blockID, biome);
+        col.deepColor[i] = LodColumnData.packDeep(rock, rockTop ? 0 : FAR_SOIL);
         col.groundColor[i] = col.topColor[i];
     }
+
+    /** Espessura do solo (topo + filler) no terreno gerado ao longe. */
+    private static final int FAR_SOIL = 4;
 
     private static int blockColor(int id, BiomeGenBase biome) {
         Block b = Block.blocksList[id] != null ? Block.blocksList[id] : Block.stone;

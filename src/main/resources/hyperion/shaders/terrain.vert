@@ -12,11 +12,13 @@ uniform vec3 u_RegionOffset;
 out vec2 v_TexCoord;
 out vec4 v_Color;
 out vec2 v_LightCoord;
+out vec3 v_RelPos;
 out float v_FogDist;
 flat out int v_Mat;
 
 void main() {
-    vec4 viewPos = u_ModelView * vec4(a_Pos + u_RegionOffset, 1.0);
+    v_RelPos = a_Pos + u_RegionOffset;
+    vec4 viewPos = u_ModelView * vec4(v_RelPos, 1.0);
     gl_Position = u_Projection * viewPos;
 
     v_TexCoord = a_TexCoord;

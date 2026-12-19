@@ -49,6 +49,7 @@ public final class HyperionConfig {
     public static int emissionIntensity = 100;
     public static boolean enableColoredLight = true;
     public static int coloredLightRange = 32;
+    public static int handheldLight = 1; // 0 desligada, 1 so o jogador, 2 todas as entidades
     public static int cloudQuality = 2;
     public static boolean enableCirrus = true;
     public static boolean enableAurora = true;
@@ -68,6 +69,8 @@ public final class HyperionConfig {
 
     public static boolean enableLodRenderer = true;
     public static int lodDistanceChunks = 128;
+    /** Qualidade do detalhe (alcance dos passos finos): 0 = Baixo, 1 = Medio, 2 = Alto, 3 = Ultra. */
+    public static int lodQuality = 1;
     /** Geracao distante: 0 = desligada (so chunks existentes), 1 = Surface, 2 = Features. */
     public static int lodGenMode = 2;
     /** Features: ate onde plantar arvores; alem disso o terreno e preenchido como no Surface. */
@@ -150,6 +153,7 @@ public final class HyperionConfig {
         emissionIntensity = getInt(props, "shader.emission", emissionIntensity, 0, 200);
         enableColoredLight = getBool(props, "shader.coloredLight", enableColoredLight);
         coloredLightRange = getInt(props, "shader.coloredLightRange", coloredLightRange, 8, 64);
+        handheldLight = getInt(props, "shader.handheldLight", handheldLight, 0, 2);
         cloudQuality = getInt(props, "shader.cloudQuality", cloudQuality, 0, 3);
         enableCirrus = getBool(props, "shader.cirrus", enableCirrus);
         enableAurora = getBool(props, "shader.aurora", enableAurora);
@@ -169,6 +173,7 @@ public final class HyperionConfig {
 
         enableLodRenderer = getBool(props, "lod.enabled", enableLodRenderer);
         lodDistanceChunks = getInt(props, "lod.distanceChunks", lodDistanceChunks, 16, 256);
+        lodQuality = getInt(props, "lod.quality", lodQuality, 0, 3);
         lodGenMode = getInt(props, "lod.generation", lodGenMode, 0, 2);
         enableLodOcclusion = getBool(props, "lod.occlusion", enableLodOcclusion);
         enableLodOcclusionDebug = getBool(props, "lod.occlusionDebug", enableLodOcclusionDebug);
@@ -221,6 +226,7 @@ public final class HyperionConfig {
         props.setProperty("shader.emission", String.valueOf(emissionIntensity));
         props.setProperty("shader.coloredLight", String.valueOf(enableColoredLight));
         props.setProperty("shader.coloredLightRange", String.valueOf(coloredLightRange));
+        props.setProperty("shader.handheldLight", String.valueOf(handheldLight));
         props.setProperty("shader.cloudQuality", String.valueOf(cloudQuality));
         props.setProperty("shader.cirrus", String.valueOf(enableCirrus));
         props.setProperty("shader.aurora", String.valueOf(enableAurora));
@@ -240,6 +246,7 @@ public final class HyperionConfig {
 
         props.setProperty("lod.enabled", String.valueOf(enableLodRenderer));
         props.setProperty("lod.distanceChunks", String.valueOf(lodDistanceChunks));
+        props.setProperty("lod.quality", String.valueOf(lodQuality));
         props.setProperty("lod.generation", String.valueOf(lodGenMode));
         props.setProperty("lod.occlusion", String.valueOf(enableLodOcclusion));
         props.setProperty("lod.occlusionDebug", String.valueOf(enableLodOcclusionDebug));

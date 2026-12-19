@@ -10,6 +10,7 @@ uniform sampler3D u_LightVolumeFar; // cascata grossa (mesmo formato)
 uniform vec3 u_LightVolumeFarOrigin;
 uniform float u_LightVolumeFarSize;
 uniform int u_LightVolumeFarValid;
+#include "dyn_light.glsl"
 uniform int u_PhLinear;       // 1 = saida HDR linear para o pos-processamento
 
 #ifndef PH_EMISSION_SCALE
@@ -63,6 +64,14 @@ void ph_sample_block_tint(vec3 rel_pos, vec3 N) {
         }
     }
     ph_block_tint = mix(ph_block_tint, v.rgb / max(v.a, 1e-3), v.a); // rgb pre-multiplicado pela confianca
+}
+
+// Luz dinamica sobre a luz de bloco: a cor so troca onde a fonte dinamica supera a luz ja colocada.
+float ph_apply_dyn_light(vec3 rel_pos, vec3 N, float bl) {
+    if (u_DynLightCount == 0) return bl;
+    float dl = min(dyn_light(rel_pos, N), 13.5 / 15.0); // teto: fora da faixa pow12 reservada a propria fonte
+    ph_block_tint = mix(ph_block_tint, dyn_color, clamp((dl - bl) * 7.5 + 0.5, 0.0, 1.0) * step(0.0, dl - 0.5 / 15.0));
+    return max(bl, dl);
 }
 
 float ph_light_level(float coord) { return linear_step(1.0 / 32.0, 31.0 / 32.0, coord); }

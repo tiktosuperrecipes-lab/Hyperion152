@@ -45,6 +45,8 @@ public class LodColumnData {
     public final byte[] topType;
     public final byte[] skyLight;
     public final int[] sideColor;
+    /** Terreno natural: cor da rocha sob a camada de solo, com (espessura do solo + 1) no byte alto; 0 = sem camadas. */
+    public final int[] deepColor;
     /** LEAVES: menor Y da copa. Outros tipos: igual a topY. */
     public final short[] canopyBottomY;
     /** LEAVES: topo do chao sob a copa. WATER: fundo. SOLID: igual a topY. -1 = sem chao. */
@@ -63,7 +65,7 @@ public class LodColumnData {
         this.res = res;
         int n = (16 / res) * (16 / res);
         topY = new short[n]; topColor = new int[n]; topType = new byte[n]; skyLight = new byte[n];
-        sideColor = new int[n]; canopyBottomY = new short[n]; groundY = new short[n];
+        sideColor = new int[n]; deepColor = new int[n]; canopyBottomY = new short[n]; groundY = new short[n];
         groundColor = new int[n]; groundSky = new byte[n]; flags = new byte[n];
         for (int i = 0; i < n; i++) {
             topY[i] = -1;
@@ -87,7 +89,7 @@ public class LodColumnData {
             int i = z * dn + x;
             int s = ((z * newRes + newRes / 2) / res) * sn + (x * newRes + newRes / 2) / res;
             d.topY[i] = topY[s]; d.topColor[i] = topColor[s]; d.topType[i] = topType[s]; d.skyLight[i] = skyLight[s];
-            d.sideColor[i] = sideColor[s]; d.canopyBottomY[i] = canopyBottomY[s]; d.groundY[i] = groundY[s];
+            d.sideColor[i] = sideColor[s]; d.deepColor[i] = deepColor[s]; d.canopyBottomY[i] = canopyBottomY[s]; d.groundY[i] = groundY[s];
             d.groundColor[i] = groundColor[s]; d.groundSky[i] = groundSky[s]; d.flags[i] = flags[s];
         }
         return d;
@@ -103,12 +105,26 @@ public class LodColumnData {
      * {@code light}: compara tambem a luz (a do cliente e a do .mca diferem um pouco).
      */
     boolean sameAs(LodColumnData o, boolean colors, boolean light) {
-        return res == o.res && Arrays.equals(topY, o.topY) && Arrays.equals(topType, o.topType)
+        return res == o.res && sameDepths(deepColor, o.deepColor) && Arrays.equals(topY, o.topY) && Arrays.equals(topType, o.topType)
                 && Arrays.equals(canopyBottomY, o.canopyBottomY) && Arrays.equals(groundY, o.groundY)
                 && Arrays.equals(flags, o.flags)
                 && (!light || (Arrays.equals(skyLight, o.skyLight) && Arrays.equals(groundSky, o.groundSky)))
                 && (!colors || (sameColors(topColor, o.topColor) && sameColors(sideColor, o.sideColor)
-                && sameColors(groundColor, o.groundColor)));
+                && sameColors(groundColor, o.groundColor) && sameColors(deepColor, o.deepColor)));
+    }
+
+    /** Espessura do solo sob o topo (blocos ate a rocha); -1 = sem camadas (lateral inteira com sideColor). */
+    static int soilDepth(int deep) {
+        return (deep >>> 24) - 1;
+    }
+
+    static int packDeep(int rgb, int depth) {
+        return ((Math.min(depth, 254) + 1) << 24) | (rgb & 0xFFFFFF);
+    }
+
+    private static boolean sameDepths(int[] a, int[] b) {
+        for (int i = 0; i < a.length; i++) if ((a[i] >>> 24) != (b[i] >>> 24)) return false;
+        return true;
     }
 
     private static boolean sameColors(int[] a, int[] b) {
@@ -122,7 +138,7 @@ public class LodColumnData {
     }
 
     int memoryBytes() {
-        return 240 + topY.length * 22;
+        return 240 + topY.length * 26;
     }
 
     public void writeTo(DataOutputStream out) throws IOException {
@@ -135,6 +151,7 @@ public class LodColumnData {
             out.writeByte(topType[i]);
             out.writeByte(skyLight[i]);
             out.writeInt(sideColor[i]);
+            out.writeInt(deepColor[i]);
             out.writeShort(canopyBottomY[i]);
             out.writeShort(groundY[i]);
             out.writeInt(groundColor[i]);
@@ -143,7 +160,7 @@ public class LodColumnData {
         }
     }
 
-    /** v5: sem origem/resolucao (so havia dados reais); v6: sem horario. */
+    /** v5: sem origem/resolucao (so havia dados reais); v6: sem horario; v8: sem camadas de solo/rocha. */
     static LodColumnData readFrom(int cx, int cz, DataInputStream in, int version) throws IOException {
         byte src = version < 6 ? SRC_REAL : in.readByte();
         int res = version < 6 ? 1 : in.readByte();
@@ -158,6 +175,7 @@ public class LodColumnData {
             data.topType[i] = in.readByte();
             data.skyLight[i] = in.readByte();
             data.sideColor[i] = in.readInt();
+            if (version >= 9) data.deepColor[i] = in.readInt();
             data.canopyBottomY[i] = in.readShort();
             data.groundY[i] = in.readShort();
             data.groundColor[i] = in.readInt();

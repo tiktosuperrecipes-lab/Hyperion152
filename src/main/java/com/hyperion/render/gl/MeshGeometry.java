@@ -210,20 +210,69 @@ final class MeshGeometry {
 
             float shade = FACE_SHADE[face];
             int r = clampByte(br * shade), g = clampByte(bg * shade), b = clampByte(bb * shade);
-            int bc = ChunkVertexFormat.lightToCoord(Math.max(snap.getBlockLight(px, py, pz), snap.getBlockLight(nx, ny, nz)));
-            int sc = ChunkVertexFormat.lightToCoord(Math.max(snap.getSkyLight(px, py, pz), snap.getSkyLight(nx, ny, nz)));
+            int[] cbc = new int[4], csc = new int[4];
+            for (int v = 0; v < 4; v++) {
+                cbc[v] = ChunkVertexFormat.lightToCoord(liquidCornerLight(snap, px, py, pz, face, LIQ_CORNERS[face][v], false));
+                csc[v] = ChunkVertexFormat.lightToCoord(liquidCornerLight(snap, px, py, pz, face, LIQ_CORNERS[face][v], true));
+            }
             float u0 = icon.getMinU(), u1 = icon.getMaxU(), v0 = icon.getMinV(), v1 = icon.getMaxV();
             float x0 = wx, x1 = wx + 1.0F, z0 = wz, z1 = wz + 1.0F;
 
             switch (face) {
-                case 0: emitQuadFlat(out, x0, wy, z1, u0, v1, x0, wy, z0, u0, v0, x1, wy, z0, u1, v0, x1, wy, z1, u1, v1, r, g, b, 255, bc, sc, matFlag); break;
-                case 1: emitQuadFlat(out, x0, wy + h00, z0, u0, v0, x0, wy + h01, z1, u0, v1, x1, wy + h11, z1, u1, v1, x1, wy + h10, z0, u1, v0, r, g, b, 255, bc, sc, matFlag); break;
-                case 2: emitQuadFlat(out, x1, wy, z0, u0, v1, x0, wy, z0, u1, v1, x0, wy + h00, z0, u1, v0, x1, wy + h10, z0, u0, v0, r, g, b, 255, bc, sc, matFlag); break;
-                case 3: emitQuadFlat(out, x0, wy, z1, u0, v1, x1, wy, z1, u1, v1, x1, wy + h11, z1, u1, v0, x0, wy + h01, z1, u0, v0, r, g, b, 255, bc, sc, matFlag); break;
-                case 4: emitQuadFlat(out, x0, wy, z0, u0, v1, x0, wy, z1, u1, v1, x0, wy + h01, z1, u1, v0, x0, wy + h00, z0, u0, v0, r, g, b, 255, bc, sc, matFlag); break;
-                case 5: emitQuadFlat(out, x1, wy, z1, u0, v1, x1, wy, z0, u1, v1, x1, wy + h10, z0, u1, v0, x1, wy + h11, z1, u0, v0, r, g, b, 255, bc, sc, matFlag); break;
+                case 0: emitQuadLit(out, x0, wy, z1, u0, v1, x0, wy, z0, u0, v0, x1, wy, z0, u1, v0, x1, wy, z1, u1, v1, r, g, b, cbc, csc, matFlag); break;
+                case 1: emitQuadLit(out, x0, wy + h00, z0, u0, v0, x0, wy + h01, z1, u0, v1, x1, wy + h11, z1, u1, v1, x1, wy + h10, z0, u1, v0, r, g, b, cbc, csc, matFlag); break;
+                case 2: emitQuadLit(out, x1, wy, z0, u0, v1, x0, wy, z0, u1, v1, x0, wy + h00, z0, u1, v0, x1, wy + h10, z0, u0, v0, r, g, b, cbc, csc, matFlag); break;
+                case 3: emitQuadLit(out, x0, wy, z1, u0, v1, x1, wy, z1, u1, v1, x1, wy + h11, z1, u1, v0, x0, wy + h01, z1, u0, v0, r, g, b, cbc, csc, matFlag); break;
+                case 4: emitQuadLit(out, x0, wy, z0, u0, v1, x0, wy, z1, u1, v1, x0, wy + h01, z1, u1, v0, x0, wy + h00, z0, u0, v0, r, g, b, cbc, csc, matFlag); break;
+                case 5: emitQuadLit(out, x1, wy, z1, u0, v1, x1, wy, z0, u1, v1, x1, wy + h10, z0, u1, v0, x1, wy + h11, z1, u0, v0, r, g, b, cbc, csc, matFlag); break;
             }
         }
+    }
+
+    // Canto de cada vertice das faces do liquido (bits x | y << 1 | z << 2), na ordem de emissao do buildLiquid.
+    private static final int[][] LIQ_CORNERS = {
+            { 4, 0, 1, 5 }, { 2, 6, 7, 3 }, { 1, 0, 2, 3 }, { 4, 5, 7, 6 }, { 0, 4, 6, 2 }, { 5, 1, 3, 7 } };
+
+    /**
+     * Luz suave de um canto do liquido: media das 4 celulas que tocam o canto (por celula, o maximo entre a camada da
+     * face e a do proprio liquido). Celulas opacas ficam fora da media; sem nenhuma, usa a luz flat da face.
+     */
+    private static float liquidCornerLight(MeshBuilder.SubchunkSnapshot snap, int px, int py, int pz,
+            int face, int corner, boolean sky) {
+        int fx = DX[face], fy = DY[face], fz = DZ[face];
+        int ax = (corner & 1), ay = (corner >> 1) & 1, az = (corner >> 2) & 1;
+        int sum = 0, n = 0;
+        for (int dx = fx != 0 ? 0 : ax - 1; dx <= (fx != 0 ? 0 : ax); dx++) {
+            for (int dy = fy != 0 ? 0 : ay - 1; dy <= (fy != 0 ? 0 : ay); dy++) {
+                for (int dz = fz != 0 ? 0 : az - 1; dz <= (fz != 0 ? 0 : az); dz++) {
+                    int cx = px + dx, cy = py + dy, cz = pz + dz;
+                    int best = -1;
+                    if (!snap.isOpaque(cx + fx, cy + fy, cz + fz)) best = light(snap, cx + fx, cy + fy, cz + fz, sky);
+                    if (!snap.isOpaque(cx, cy, cz)) best = Math.max(best, light(snap, cx, cy, cz, sky));
+                    if (best >= 0) { sum += best; n++; }
+                }
+            }
+        }
+        if (n > 0) return sum / (float) n;
+        return Math.max(light(snap, px, py, pz, sky), light(snap, px + fx, py + fy, pz + fz, sky));
+    }
+
+    private static int light(MeshBuilder.SubchunkSnapshot snap, int x, int y, int z, boolean sky) {
+        return sky ? snap.getSkyLight(x, y, z) : snap.getBlockLight(x, y, z);
+    }
+
+    private static void emitQuadLit(MeshBuilder.IntList out,
+            float x0, float y0, float z0, float u0, float v0, float x1, float y1, float z1, float u1, float v1,
+            float x2, float y2, float z2, float u2, float v2, float x3, float y3, float z3, float u3, float v3,
+            int r, int g, int b, int[] bc, int[] sc, int matFlag) {
+        int base = out.alloc(6 * ChunkVertexFormat.INTS_PER_VERTEX);
+        int[] arr = out.data;
+        ChunkVertexFormat.writeVertex(arr, base,      x0, y0, z0, u0, v0, r, g, b, 255, bc[0], sc[0], matFlag);
+        ChunkVertexFormat.writeVertex(arr, base + 6,  x1, y1, z1, u1, v1, r, g, b, 255, bc[1], sc[1], matFlag);
+        ChunkVertexFormat.writeVertex(arr, base + 12, x2, y2, z2, u2, v2, r, g, b, 255, bc[2], sc[2], matFlag);
+        ChunkVertexFormat.writeVertex(arr, base + 18, x0, y0, z0, u0, v0, r, g, b, 255, bc[0], sc[0], matFlag);
+        ChunkVertexFormat.writeVertex(arr, base + 24, x2, y2, z2, u2, v2, r, g, b, 255, bc[2], sc[2], matFlag);
+        ChunkVertexFormat.writeVertex(arr, base + 30, x3, y3, z3, u3, v3, r, g, b, 255, bc[3], sc[3], matFlag);
     }
 
     private static float getLiquidCornerHeight(MeshBuilder.SubchunkSnapshot snap, int id, int cx, int py, int cz) {
