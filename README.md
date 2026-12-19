@@ -72,6 +72,31 @@ The vanilla video settings menu was replaced by a modern interface with 5 tabs (
 
 **Not compatible with OptiFine or FPS Plus.** Both replace the same terrain and chunk rendering pipeline that Hyperion rewrites. Using more than one together causes bytecode patch conflicts, loading failures or incorrect rendering. Remove those mods from your instance before using Hyperion.
 
+### What's new in 2.1.0
+
+#### New
+
+- **Handheld dynamic light.** Holding a torch, lava, glowstone or other light sources lights up the surroundings. Works with shaders (colored light) and without (vanilla light). Light-emitting blocks from mods are recognized. A weak handheld light never overrides the color of a stronger placed light.
+- **New menu option, "Handheld dynamic light":** Off, Player only (default) or All entities.
+- **Water diagnostic mode (F7, mode 8).** Shows Fresnel, thickness and sky light of the water; magenta means NaN. Debug tool only.
+- Limitations: light passes through walls, and entities and the first-person hand get no dynamic light when shaders are off.
+
+#### Fixes
+
+- **White blowout and bloom on bright pixels (fence, sandstone, grate).** Blocks without their own light were treated as emissive. Now only blocks that really emit light do (including mod lamps). Handheld light also has a cap to avoid blowout.
+- **"Ghost torch".** Breaking a torch left a yellowish glow on the ground, caused by a light propagation bug in LightOptimizer. Areas already saved with the leftover are only cleaned by placing and breaking a torch in the same spot.
+- **1×1 checkered light on the water surface.** Water now has smooth per-vertex lighting (average of the 4 corners, ignoring opaque blocks), and the water G-buffer stores block light with higher precision.
+- **Black LODs seen through water.** Thickness was computed up to the LOD, possibly hundreds of blocks away, and absorption zeroed the color. Thickness is now limited by the water's exit face.
+- **Black dots on the edges of vertical water ripples.** Strips without a valid exit face produced huge thickness. On side faces, a thickness above 6 blocks now becomes 1.5. Side-wave slope is capped at about 31° and the normal never turns away from the camera. NaN or infinite results show the background instead of black.
+  - Side effect: a truly thick (6+ blocks) side wall of water looks like a thin sheet.
+
+#### Notes
+
+- **Already loaded chunks:** the water fix only shows in rebuilt chunks. Re-entering the world applies it everywhere.
+- **Mod blocks that write their own normals:** if a mod writes its own normals in the fallback pass, the block goes back to the old emission heuristic.
+- **Validation:** all shaders passed glslang (44 of 44) and `./gradlew build` passed. The fixes were not tested in-game by the author.
+- The black dots on vertical water were fixed by the effect, not the root cause; why some strips lack an exit face is unconfirmed.
+
 ### Requirements
 
 - Minecraft 1.5.2 with **Forge 7.8.1.738**.
@@ -97,7 +122,7 @@ To reduce garbage collector (GC) stutters when loading chunks quickly with shade
 2. In the instance's *Version* tab, select **LWJGL 2** and update it to the newest available build (`2.9.4-nightly`).
 3. Set memory allocation to **2048 MiB (min) / 4096 MiB (max)** and paste the recommended JVM arguments.
 4. Remove **OptiFine** or **FPS Plus** if installed.
-5. Download `hyperion152-2.0.2-mc1.5.2.jar` from the [Releases](../../releases) page.
+5. Download `hyperion152-2.1.0-mc1.5.2.jar` from the [Releases](../../releases) page.
 6. Put the file in your instance's **`coremods`** folder (not `mods`).
 7. Launch the game — shaders and LODs work out of the box!
 
@@ -203,6 +228,31 @@ O menu de opções de vídeo vanilla foi substituído por uma interface moderna 
 
 **Não é compatível com OptiFine nem com FPS Plus.** Ambos substituem o mesmo pipeline de renderização de terreno e de chunks que o Hyperion reescreve. Usar mais de um deles junto causa conflitos de patches no bytecode, falhas no carregamento ou renderização incorreta. Remova esses mods da sua instância antes de usar o Hyperion.
 
+### Novidades da 2.1.0
+
+#### Novo
+
+- **Luz dinâmica na mão.** Segurar tocha, lava, glowstone e outras fontes de luz ilumina o ambiente ao redor. Funciona com shaders (luz colorida) e sem shaders (luz vanilla). Blocos de mods que emitem luz também são reconhecidos. Uma luz fraca na mão não sobrescreve a cor de uma luz colocada mais forte.
+- **Nova opção no menu, "Luz dinâmica na mão":** Desligada, Só jogador (padrão) ou Todas as entidades.
+- **Modo de diagnóstico da água (F7, modo 8).** Mostra Fresnel, espessura e luz do céu da água; magenta indica NaN. Apenas ferramenta de depuração.
+- Limitações: a luz atravessa paredes, e entidades e a mão em primeira pessoa ficam sem luz dinâmica quando os shaders estão desligados.
+
+#### Correções
+
+- **Estouro branco e bloom em pixels claros (cerca, arenito, grade).** Blocos sem luz própria eram tratados como emissivos. Agora só emitem luz os blocos que realmente emitem, incluindo luminárias de mods. A luz da mão também ganhou um teto para não estourar.
+- **"Tocha fantasma".** Ao quebrar uma tocha, ficava um resquício de brilho amarelado no chão, por um erro na propagação de luz do LightOptimizer. Áreas já salvas com esse resquício só se limpam colocando e quebrando uma tocha no mesmo lugar.
+- **Luz quadriculada 1×1 na superfície da água.** A água agora tem iluminação suave por vértice (média dos 4 cantos, sem contar blocos opacos), e o G-buffer da água guarda a luz de bloco com mais precisão.
+- **LODs pretos vistos através da água.** A espessura era calculada até o LOD, que podia estar a centenas de blocos, e a absorção zerava a cor. Agora a espessura é limitada pela face de saída da água.
+- **Pontos pretos nas bordas das ondulações da água vertical.** Faixas sem face de saída válida geravam espessura gigante. Nas faces laterais, espessura acima de 6 blocos agora vira 1,5. A inclinação das ondas laterais tem limite de cerca de 31° e a normal nunca vira para longe da câmera. Resultados NaN ou infinitos mostram o fundo em vez de preto.
+  - Efeito colateral: uma parede lateral de água realmente espessa (mais de 6 blocos) fica com aparência de lâmina fina.
+
+#### Pontos de atenção
+
+- **Chunks já carregados:** a correção da água só aparece nos chunks reconstruídos. Ao reentrar no mundo, tudo vem corrigido.
+- **Blocos de mods que gravam normais próprias:** se um mod gravar normais próprias no passe fallback, o bloco volta à heurística antiga de emissão.
+- **Validação:** todos os shaders passaram no glslang (44 de 44) e o `./gradlew build` passou. As correções não foram testadas no jogo pelo autor.
+- Os pontos pretos da água vertical foram corrigidos pelo efeito, não pela origem; não se confirmou por que algumas faixas ficam sem face de saída.
+
 ### Requisitos
 
 - Minecraft 1.5.2 com **Forge 7.8.1.738**.
@@ -228,7 +278,7 @@ Para reduzir stutters causados pelo coletor de lixo (GC) ao carregar chunks rapi
 2. Na aba *Versão* (ou *Version*) da instância, selecione o **LWJGL 2** e atualize para a versão mais recente (`2.9.4-nightly`).
 3. Configure a memória para **2048 MiB (mínimo) / 4096 MiB (máximo)** e cole os argumentos de JVM recomendados.
 4. Remova o **OptiFine** ou **FPS Plus**, caso estejam instalados.
-5. Baixe o `hyperion152-2.0.2-mc1.5.2.jar` na página de [Releases](../../releases).
+5. Baixe o `hyperion152-2.1.0-mc1.5.2.jar` na página de [Releases](../../releases).
 6. Coloque o arquivo na pasta **`coremods`** da sua instância (não na pasta `mods`).
 7. Inicie o jogo — os shaders e LODs já vêm prontos para uso!
 
