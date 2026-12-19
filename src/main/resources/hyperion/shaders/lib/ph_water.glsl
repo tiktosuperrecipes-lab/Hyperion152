@@ -76,6 +76,7 @@ vec3 ph_water_normal(vec3 world_pos, vec3 N, vec3 V, float skylight, float time)
     influence *= smoothstep(0.0, 0.15, abs(dot(N, V))); // sem ruido olhando na horizontal
     vec3 n = vec3(w1 - w0, w2 - w0, h);
     n.xy *= influence;
+    if (!top) n.xy *= min(1.0, 0.6 * n.z / max(length(n.xy), 1e-5)); // laterais: inclinacao maxima ~31 graus (bordas das ondas nao viram rasante)
     n = normalize(n);
     return normalize(T * n.x + B * n.y + N * n.z);
 }

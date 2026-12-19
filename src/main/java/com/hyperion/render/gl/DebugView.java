@@ -8,7 +8,8 @@ public final class DebugView {
 
     private static final String[] NAMES = {
         "normal", "sem AO", "sem sombras do sol", "sem sombra das nuvens", "sem TAA", "sem nevoa/nuvens no terreno",
-        "luz do sol crua do terreno (branco = sol)", "sem agua/vidro (pos-processo)"
+        "luz do sol crua do terreno (branco = sol)", "sem agua/vidro (pos-processo)",
+        "diagnostico da agua (R=fresnel G=espessura B=luz do ceu, magenta=NaN)"
     };
     private static int mode = 0;
     private static boolean wasDown = false;

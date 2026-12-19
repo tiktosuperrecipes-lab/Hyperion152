@@ -194,6 +194,7 @@ final class PostWater {
         shader.setUniform1i("u_FbFront", 11);
         shader.setUniform1i("u_FbFrontTd", 12);
         shader.setUniform1i("u_HasHand", hasHand ? 1 : 0);
+        shader.setUniform1i("u_Debug", DebugView.mode());
         shader.setUniform1i("u_HdrTex", 0);
         shader.setUniform1i("u_DepthTex", 1);
         shader.setUniform1i("u_TransColor", 2);

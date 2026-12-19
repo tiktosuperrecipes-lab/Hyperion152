@@ -17,6 +17,7 @@ uniform float u_FrameOffset;
 uniform sampler2D u_HandDepth;
 uniform sampler2D u_BackDepth;   // face de saida da agua (ou opacos), para a espessura do volume
 uniform int u_HasHand;
+uniform int u_Debug; // DebugView (F7): 8 = diagnostico da agua
 uniform sampler2D u_FbFront;   // translucidos fallback (mod) na frente da agua/gelo: rgb pre-multiplicado
 uniform sampler2D u_FbFrontTd; // r = transmitancia, g = distancia ponderada pela cobertura
 
@@ -203,6 +204,10 @@ void main() {
     vec3 an = abs(N);
     vec3 geoN = an.y >= max(an.x, an.z) ? vec3(0.0, sign(N.y), 0.0)
               : (an.x >= an.z ? vec3(sign(N.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(N.z)));
+    if (isWater && !fromBelow && geoN.y == 0.0) {
+        // Lateral: a onda nao pode virar a normal para longe da camera (F = 1 e reflexo escuro na borda da onda).
+        N = normalize(N - rayDirW * max(0.15 - dot(N, -rayDirW), 0.0));
+    }
     vec3 Nv = normalize(mat3(u_View) * N);
     vec3 geoNv = mat3(u_View) * geoN;
 
@@ -247,7 +252,7 @@ void main() {
     float refrType;
     if (top && !underWaterAt(ivec2(refrUv * size), refrType)) { refrUv = v_Uv; rDist = oDist; }
     vec3 refracted = texture(u_HdrTex, refrUv).rgb;
-    float bDepth = texture(u_BackDepth, refrUv).r;
+    float bDepth = min(texture(u_BackDepth, refrUv).r, texture(u_BackDepth, v_Uv).r); // saida da agua mais proxima (a refracao pode cair fora dela)
     float bDist = bDepth < 1.0 ? length(viewAt(refrUv, bDepth)) : 1e3;
     if (bDist <= tDist) bDist = rDist;
     float thickness = max(min(bDist, rDist) - tDist, 0.0);
@@ -264,6 +269,9 @@ void main() {
     } else if (top && WATER_TURBIDITY > 0.0) {
         refracted = blurBottom(refracted, refrUv, size, thickness, tDist, (mat3(u_InvView) * viewPos).y);
     }
+
+    // Laterais (cortinas de agua, paredes): sem face de saida valida a espessura explode e a absorcao vira preto.
+    if (isWater && !lodWater && !top && thickness > 6.0) thickness = 1.5; // valor tipico de uma lamina, sem degrau para o vizinho
 
     // Reflexo: SSR com ceu (ocluido pelo skylight) quando o raio sai da tela.
     vec3 Rv = reflect(viewDir, Nv);
@@ -307,5 +315,11 @@ void main() {
         float alpha = surf.a;
         color = refracted * (1.0 - alpha) * (1.0 - F) + (surf.rgb + reflection * F) * fog[1] + fog[0] * alpha;
     }
+    bool bad = any(isnan(color)) || any(isinf(color)); // NaN/Inf viram preto no tonemap: cai para o fundo sem agua
+    if (u_Debug == 8) { // F7: R = fresnel, G = espessura/16, B = luz do ceu; magenta = NaN/Inf
+        fragColor = vec4(bad ? vec3(1.0, 0.0, 1.0) : vec3(F, clamp01(thickness / 16.0), sl), 1.0);
+        return;
+    }
+    if (bad) color = bg;
     fragColor = withFront(max0(color), px, rayDirW);
 }
